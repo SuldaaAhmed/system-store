@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 220 48" fill="none">
+  <rect x="2" y="2" width="44" height="44" rx="10" fill="#111827"/>
+  <path d="M14 17h12a5 5 0 0 1 0 10H18a5 5 0 0 0 0 10h12" stroke="white" stroke-width="4" stroke-linecap="round"/>
+  <text x="58" y="31" font-family="Arial, Helvetica, sans-serif" font-size="22" font-weight="700" fill="#111827">System Store</text>
+</svg>
