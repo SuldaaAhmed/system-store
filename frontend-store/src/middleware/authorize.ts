@@ -1,3 +1,0 @@
-// middleware/authorize.ts
-
-export {};

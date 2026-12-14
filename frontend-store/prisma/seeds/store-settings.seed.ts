@@ -1,3 +1,0 @@
-// Seed store settings
-
-export {};

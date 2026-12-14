@@ -1,5 +1,4 @@
-// dashboard validation schemas
 
-export const DashboardValidation = {
-  // TODO: define validation schemas
-};
+export function validateDashboardRequest() {
+  return true;
+}

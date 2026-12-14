@@ -1,6 +1,10 @@
-// stock-in/transfer-in route
-import { NextResponse } from "next/server";
+﻿import type { NextRequest } from "next/server";
+import { transferRoute } from "@/modules/stock-out/transfer.controller";
 
-export async function GET() {
-  return NextResponse.json({ message: "stock-in/transfer-in GET" });
+export function GET(request: NextRequest) {
+  return transferRoute(request, "in");
+}
+
+export function POST(request: NextRequest) {
+  return transferRoute(request, "in");
 }

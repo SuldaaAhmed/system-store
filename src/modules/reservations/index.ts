@@ -1,6 +1,27 @@
-export * from "./reservation.controller";
-export * from "./reservation.service";
-export * from "./reservation.repository";
-export * from "./reservation.validation";
-export * from "./reservation.types";
-export * from "./reservation.mapper";
+
+export { reservationController } from "./reservation.controller";
+export { reservationService } from "./reservation.service";
+export { reservationRepository } from "./reservation.repository";
+
+export {
+  validateCreate,
+  validateUpdate,
+  validateId,
+} from "./reservation.validation";
+
+export {
+  reservationInclude,
+  mapReservation,
+  mapReservationList,
+  mapReservationPage,
+} from "./reservation.mapper";
+
+export type {
+  ReservationId,
+  ReservationStatus,
+  ReservationItemInput,
+  ReservationCreateInput,
+  ReservationUpdateInput,
+  ReservationListQuery,
+  ReservationPage,
+} from "./reservation.types";

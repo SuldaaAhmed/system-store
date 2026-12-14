@@ -1,6 +1,6 @@
-// reports/low-stock route
-import { NextResponse } from "next/server";
+import { NextRequest } from "next/server";
+import { reportRoute } from "@/lib/report-route";
 
-export async function GET() {
-  return NextResponse.json({ message: "reports/low-stock GET" });
+export async function GET(request: NextRequest) {
+  return reportRoute(request, "low-stock");
 }

@@ -1,5 +1,6 @@
-// dashboard controller
 
-export class DashboardController {
-  // TODO: implement controller methods
-}
+import { dashboardService } from "./dashboard.service";
+
+export const dashboardController = {
+  overview: () => dashboardService.overview(),
+};

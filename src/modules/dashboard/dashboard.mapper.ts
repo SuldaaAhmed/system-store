@@ -1,5 +1,8 @@
-// dashboard mapper
 
-export const DashboardMapper = {
-  // TODO: implement mappers
-};
+export function mapDashboard(record: unknown) {
+  return record ?? null;
+}
+
+export function mapDashboardList(records: unknown[]) {
+  return records;
+}

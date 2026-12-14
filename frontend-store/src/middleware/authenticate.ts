@@ -1,3 +1,0 @@
-// middleware/authenticate.ts
-
-export {};

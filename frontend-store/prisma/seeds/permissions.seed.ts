@@ -1,3 +1,0 @@
-// Seed permissions
-
-export {};

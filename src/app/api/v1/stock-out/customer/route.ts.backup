@@ -1,0 +1,305 @@
+
+import { NextRequest, NextResponse } from "next/server";
+import { prisma } from "@/lib/prisma";
+import { requirePermission } from "@/lib/permission-guard";
+import { generateReferenceNumber } from "@/lib/reference-number";
+
+export async function POST(request: NextRequest) {
+  try {
+    const auth = await requirePermission(request, "stock_out.create");
+
+    if (auth.response || !auth.user) {
+      return auth.response;
+    }
+
+    const body = await request.json();
+
+    const {
+      customerId,
+      productId,
+      quantity,
+      date,
+      note,
+      deliveryStaffId,
+    } = body;
+
+    if (!customerId || !productId || quantity === undefined) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Customer, product and quantity are required.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      typeof quantity !== "number" ||
+      !Number.isInteger(quantity) ||
+      quantity <= 0
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Quantity must be a positive whole number.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (note !== undefined && note !== null && typeof note !== "string") {
+      return NextResponse.json(
+        { success: false, message: "Invalid note." },
+        { status: 400 }
+      );
+    }
+
+    const stockOutDate = date ? new Date(date) : new Date();
+
+    if (Number.isNaN(stockOutDate.getTime())) {
+      return NextResponse.json(
+        { success: false, message: "Invalid stock out date." },
+        { status: 400 }
+      );
+    }
+
+    const customer = await prisma.customer.findUnique({
+      where: { id: customerId },
+      select: {
+        id: true,
+        fullName: true,
+        status: true,
+      },
+    });
+
+    if (!customer || customer.status !== "ACTIVE") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Active customer not found.",
+        },
+        { status: 404 }
+      );
+    }
+
+    const product = await prisma.product.findUnique({
+      where: { id: productId },
+      include: {
+        inventory: true,
+      },
+    });
+
+    if (!product || product.status !== "ACTIVE") {
+      return NextResponse.json(
+        { success: false, message: "Active product not found." },
+        { status: 404 }
+      );
+    }
+
+    if (!product.inventory) {
+      return NextResponse.json(
+        { success: false, message: "Product inventory not found." },
+        { status: 404 }
+      );
+    }
+
+    if (product.inventory.currentQuantity < quantity) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Insufficient stock quantity.",
+          availableQuantity: product.inventory.currentQuantity,
+          requestedQuantity: quantity,
+        },
+        { status: 400 }
+      );
+    }
+
+    if (deliveryStaffId) {
+      const staff = await prisma.deliveryStaff.findUnique({
+        where: { id: deliveryStaffId },
+      });
+
+      if (!staff || staff.status !== "ACTIVE") {
+        return NextResponse.json(
+          {
+            success: false,
+            message: "Active delivery staff not found.",
+          },
+          { status: 404 }
+        );
+      }
+    }
+
+    const referenceNumber = await generateReferenceNumber(
+      "STOCK_OUT",
+      prisma
+    );
+
+    const deliveryReferenceNumber = deliveryStaffId
+      ? await generateReferenceNumber("DELIVERY", prisma)
+      : null;
+
+    const result = await prisma.$transaction(async (tx) => {
+      const inventoryUpdate = await tx.inventory.updateManyAndReturn({
+        where: { warehouseId: "default-warehouse",
+          productId,
+          currentQuantity: {
+            gte: quantity,
+          },
+        },
+        data: {
+          currentQuantity: {
+            decrement: quantity,
+          },
+        },
+      });
+
+      if (inventoryUpdate.length !== 1) {
+        throw new Error("INSUFFICIENT_STOCK");
+      }
+
+      const stockAfter = inventoryUpdate[0].currentQuantity;
+      const stockBefore = stockAfter + quantity;
+
+      const stockOut = await tx.stockOut.create({
+        data: {
+          referenceNumber,
+          type: "CUSTOMER",
+          customerId,
+          date: stockOutDate,
+          note: note?.trim() || null,
+          recordedById: auth.user!.id,
+          items: {
+            create: {
+              productId,
+              quantity,
+            },
+          },
+          ...(deliveryStaffId
+            ? {
+              delivery: {
+                create: {
+                  referenceNumber: deliveryReferenceNumber!,
+                  deliveryStaff: {
+                    connect: {
+                      id: deliveryStaffId,
+                    },
+                  },
+                  status: "ON_DELIVERY",
+                  pickedUpAt: new Date(),
+                },
+              },
+            }
+            : {}),
+        },
+        include: {
+          customer: true,
+          items: {
+            include: {
+              product: true,
+            },
+          },
+          delivery: {
+            include: {
+              deliveryStaff: true,
+            },
+          },
+        },
+      });
+
+      await tx.stockMovement.create({
+        data: {
+          productId,
+          movementType: "STOCK_OUT",
+          direction: "OUT",
+          quantity,
+          stockBefore,
+          stockAfter,
+          referenceType: "STOCK_OUT",
+          referenceId: stockOut.id,
+          performedById: auth.user!.id,
+          note: note?.trim() || `Stock issued to ${customer.fullName}`,
+        },
+      });
+
+      await tx.activityLog.create({
+        data: {
+          userId: auth.user!.id,
+          action: "STOCK_OUT",
+          module: "STOCK_OUT",
+          description: `Stock issued to customer ${customer.fullName}: ${product.name}, quantity ${quantity}.`,
+          referenceType: "STOCK_OUT",
+          referenceId: stockOut.id,
+        },
+      });
+
+
+      const users = await tx.user.findMany({
+        where: {
+          status: "ACTIVE",
+          role: {
+            is: {
+              status: "ACTIVE",
+              permissions: {
+                some: {
+                  permission: {
+                    key: "stock_out.read",
+                  },
+                },
+              },
+            },
+          },
+        },
+        select: {
+          id: true,
+        },
+      });
+
+
+      if (users.length > 0) {
+        await tx.notification.createMany({
+          data: users.map((user) => ({
+            userId: user.id,
+            type: "STOCK_OUT",
+            title: "Customer Stock Out",
+            message: `${quantity} ${product.unit} of ${product.name} issued to ${customer.fullName}.`,
+            referenceType: "STOCK_OUT",
+            referenceId: stockOut.id,
+          })),
+        });
+      }
+
+      return stockOut;
+    });
+
+    return NextResponse.json(
+      {
+        success: true,
+        message: "Customer stock out completed successfully.",
+        data: result,
+      },
+      { status: 201 }
+    );
+  } catch (error) {
+    console.error("CUSTOMER STOCK OUT ERROR:", error);
+
+    if (error instanceof Error && error.message === "INSUFFICIENT_STOCK") {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Insufficient stock quantity.",
+        },
+        { status: 400 }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        success: false,
+        message: "Failed to complete customer stock out.",
+      },
+      { status: 500 }
+    );
+  }
+}

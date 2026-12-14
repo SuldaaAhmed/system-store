@@ -1,3 +1,0 @@
-// Seed super admin
-
-export {};

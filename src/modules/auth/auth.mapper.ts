@@ -1,5 +1,11 @@
-// auth mapper
+export const authInclude = {} as const;
 
-export const AuthMapper = {
-  // TODO: implement mappers
-};
+export function mapAuth(record: any) {
+  if (!record) return null;
+  const { passwordHash, ...safe } = record;
+  return safe;
+}
+
+export function mapAuthList(records: any[]) {
+  return records.map(mapAuth);
+}

@@ -1,3 +1,0 @@
-// Prisma client
-
-export {};

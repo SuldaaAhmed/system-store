@@ -1,9 +1,814 @@
-// Prisma schema
 generator client {
   provider = "prisma-client-js"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                       String                      @id @default(cuid())
+  name                     String?
+  username                 String?                     @unique
+  email                    String?                     @unique
+  emailVerified            DateTime?
+  image                    String?
+  passwordHash             String?
+  status                   RecordStatus                @default(ACTIVE)
+  roleId                   String?
+  createdAt                DateTime                    @default(now())
+  updatedAt                DateTime                    @updatedAt
+  accounts                 Account[]
+  activityLogs             ActivityLog[]
+  approvedAdjustments      Adjustment[]                @relation("AdjustmentApprovedBy")
+  createdAdjustments       Adjustment[]                @relation("AdjustmentCreatedBy")
+  damagedProducts          DamagedProduct[]
+  notifications            Notification[]
+  createdReservations      Reservation[]               @relation("ReservationCreatedBy")
+  sessions                 Session[]
+  stockIns                 StockIn[]
+  verifiedTransferReceipts StockIn[]                   @relation("TransferReceiptVerifier")
+  stockMovements           StockMovement[]
+  stockOuts                StockOut[]                  @relation("StockOutRecordedBy")
+  transferOutReceipts      StockOut[]                  @relation("TransferOutReceivedBy")
+  approvedVerifications    StockVerification[]         @relation("VerificationApprovedBy")
+  createdVerifications     StockVerification[]         @relation("VerificationCreatedBy")
+  reviewedVerifications    StockVerification[]         @relation("VerificationReviewedBy")
+  notificationPreferences  UserNotificationPreference?
+  role                     Role?                       @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  warehouses               WarehouseAccess[]
+
+  @@index([roleId])
+  @@index([status])
+  @@map("users")
+}
+
+model Role {
+  id          String           @id @default(cuid())
+  name        String           @unique
+  description String?
+  isSystem    Boolean          @default(false)
+  status      RecordStatus     @default(ACTIVE)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  permissions RolePermission[]
+  users       User[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id          String           @id @default(cuid())
+  key         String           @unique
+  module      String
+  action      String
+  description String?
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+  roles       RolePermission[]
+
+  @@index([module])
+  @@map("permissions")
+}
+
+model RolePermission {
+  id           String     @id @default(cuid())
+  roleId       String
+  permissionId String
+  createdAt    DateTime   @default(now())
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@unique([roleId, permissionId])
+  @@index([permissionId])
+  @@map("role_permissions")
+}
+
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+  user              User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+  @@map("accounts")
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("sessions")
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+  @@map("verification_tokens")
+}
+
+model Category {
+  id        String       @id @default(cuid())
+  name      String       @unique
+  status    RecordStatus @default(ACTIVE)
+  createdAt DateTime     @default(now())
+  updatedAt DateTime     @updatedAt
+  products  Product[]
+
+  @@index([status])
+  @@map("categories")
+}
+
+model Product {
+  id                 String                  @id @default(cuid())
+  name               String                  @unique
+  categoryId         String?
+  unit               String                  @default("Piece")
+  minimumStock       Int                     @default(5)
+  status             RecordStatus            @default(ACTIVE)
+  createdAt          DateTime                @default(now())
+  updatedAt          DateTime                @updatedAt
+  imageUrl           String?
+  sellingPrice       Float?
+  adjustmentItems    AdjustmentItem[]
+  damagedProducts    DamagedProduct[]
+  inventory          Inventory?              @relation("DefaultInventory")
+  warehouseInventory Inventory[]             @relation("WarehouseInventory")
+  category           Category?               @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  reservationItems   ReservationItem[]
+  stockInItems       StockInItem[]
+  stockMovements     StockMovement[]
+  stockOutItems      StockOutItem[]
+  verificationItems  StockVerificationItem[]
+
+  @@index([categoryId])
+  @@index([status])
+  @@index([name])
+  @@map("products")
+}
+
+model Inventory {
+  id               String    @id @default(cuid())
+  productId        String
+  currentQuantity  Int       @default(0)
+  createdAt        DateTime  @default(now())
+  updatedAt        DateTime  @updatedAt
+  defaultProductId String?   @unique
+  warehouseId      String    @default("default-warehouse")
+  defaultProduct   Product?  @relation("DefaultInventory", fields: [defaultProductId], references: [id], onDelete: Restrict)
+  product          Product   @relation("WarehouseInventory", fields: [productId], references: [id])
+  warehouse        Warehouse @relation(fields: [warehouseId], references: [id])
+
+  @@unique([productId, warehouseId])
+  @@index([warehouseId])
+  @@map("inventory")
+}
+
+model StockMovement {
+  replacementCorrection StockOutCorrection? @relation("Correction_replacement")
+  reversalCorrection StockOutCorrection? @relation("Correction_reversal")
+  originalCorrection StockOutCorrection? @relation("Correction_original")
+  id            String            @id @default(cuid())
+  productId     String
+  movementType  StockMovementType
+  direction     MovementDirection
+  quantity      Int
+  stockBefore   Int
+  stockAfter    Int
+  referenceType ReferenceType
+  referenceId   String
+  performedById String
+  performedAt   DateTime          @default(now())
+  note          String?
+  warehouseId   String            @default("default-warehouse")
+  performedBy   User              @relation(fields: [performedById], references: [id])
+  product       Product           @relation(fields: [productId], references: [id])
+  warehouse     Warehouse         @relation(fields: [warehouseId], references: [id])
+
+  revision      Int               @default(0)
+
+  @@unique([referenceType, referenceId, productId, revision], map: "movement_document_revision")
+  @@index([warehouseId, performedAt])
+  @@index([productId, performedAt])
+  @@index([performedById])
+  @@index([movementType])
+  @@map("stock_movements")
+}
+
+model StockIn {
+  id                   String        @id @default(cuid())
+  referenceNumber      String        @unique
+  type                 StockInType
+  status               StockInStatus @default(RECEIVED)
+  customerId           String?
+  sourceStoreName      String?
+  contactPerson        String?
+  phone                String?
+  transferReference    String?
+  date                 DateTime      @default(now())
+  note                 String?
+  receivedById         String
+  createdAt            DateTime      @default(now())
+  updatedAt            DateTime      @updatedAt
+  invoiceNumber        String?
+  supplierName         String?
+  dispatchedTransferId String?
+  receiptRequestHash   String?
+  receiptRequestId     String?       @unique
+  verifiedById         String?
+  items                StockInItem[]
+  customer             Customer?     @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  dispatchedTransfer   StockOut?     @relation(fields: [dispatchedTransferId], references: [id], onDelete: Restrict)
+  receivedBy           User          @relation(fields: [receivedById], references: [id])
+  verifiedBy           User?         @relation("TransferReceiptVerifier", fields: [verifiedById], references: [id], onDelete: Restrict)
+
+  @@index([dispatchedTransferId])
+  @@index([type])
+  @@index([status])
+  @@index([date])
+  @@index([customerId])
+  @@index([receivedById])
+  @@map("stock_ins")
+}
+
+model StockInItem {
+  id               String          @id @default(cuid())
+  stockInId        String
+  productId        String
+  expectedQuantity Int?
+  receivedQuantity Int
+  note             String?
+  createdAt        DateTime        @default(now())
+  damagedQuantity  Int             @default(0)
+  missingQuantity  Int             @default(0)
+  damageRecord     DamagedProduct?
+  product          Product         @relation(fields: [productId], references: [id])
+  stockIn          StockIn         @relation(fields: [stockInId], references: [id], onDelete: Cascade)
+
+  @@unique([stockInId, productId])
+  @@index([productId])
+  @@map("stock_in_items")
+}
+
+model StockOut {
+  id                     String          @id @default(cuid())
+  referenceNumber        String          @unique
+  type                   StockOutType
+  customerId             String?
+  cashCustomerName       String?
+  cashCustomerPhone      String?
+  sampleTakenBy          String?
+  sampleGivenTo          String?
+  samplePurpose          String?
+  destinationStoreName   String?
+  contactPerson          String?
+  phone                  String?
+  transferReference      String?
+  transferReceivedAt     DateTime?
+  transferReceivedById   String?
+  date                   DateTime        @default(now())
+  note                   String?
+  recordedById           String
+  createdAt              DateTime        @default(now())
+  updatedAt              DateTime        @updatedAt
+  status                 StockOutStatus  @default(COMPLETED)
+  destinationWarehouseId String?
+  dispatchRequestHash    String?
+  dispatchRequestId      String?         @unique
+  driverName             String?
+  driverPhone            String?
+  recipientPosition      String?
+  sourceWarehouseId      String?
+  transferReason         String?
+  transferStatus         TransferStatus?
+  vehicleRegistration    String?
+  vehicleType            String?
+  delivery               Delivery?
+  receipts               StockIn[]
+  items                  StockOutItem[]
+  customer               Customer?       @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  destinationWarehouse   Warehouse?      @relation("TransferDestination", fields: [destinationWarehouseId], references: [id], onDelete: Restrict)
+  recordedBy             User            @relation("StockOutRecordedBy", fields: [recordedById], references: [id])
+  sourceWarehouse        Warehouse?      @relation("TransferSource", fields: [sourceWarehouseId], references: [id], onDelete: Restrict)
+  transferReceivedBy     User?           @relation("TransferOutReceivedBy", fields: [transferReceivedById], references: [id], onDelete: Restrict)
+
+  @@index([sourceWarehouseId, date])
+  @@index([destinationWarehouseId, transferStatus])
+  @@index([type])
+  @@index([status])
+  @@index([date])
+  @@index([customerId])
+  @@index([recordedById])
+  @@index([transferReceivedAt])
+  @@map("stock_outs")
+}
+
+model StockOutItem {
+  itemCorrection StockOutCorrection? @relation("Correction_item")
+  id         String   @id @default(cuid())
+  stockOutId String
+  productId  String
+  quantity   Int
+  note       String?
+  createdAt  DateTime @default(now())
+  product    Product  @relation(fields: [productId], references: [id])
+  stockOut   StockOut @relation(fields: [stockOutId], references: [id], onDelete: Cascade)
+
+  @@unique([stockOutId, productId])
+  @@index([productId])
+  @@map("stock_out_items")
+}
+
+/// This model contains an expression index which requires additional setup for migrations. Visit https://pris.ly/d/expression-indexes for more info.
+model Customer {
+  id               String        @id @default(cuid())
+  fullName         String
+  phone            String        @unique
+  email            String?
+  address          String?
+  city             String?
+  customerType     CustomerType  @default(INDIVIDUAL)
+  status           RecordStatus  @default(ACTIVE)
+  registrationDate DateTime      @default(now())
+  notes            String?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  reservations     Reservation[]
+  stockIns         StockIn[]
+  stockOuts        StockOut[]
+
+  @@index([fullName])
+  @@index([email])
+  @@index([customerType])
+  @@index([status])
+  @@map("customers")
+}
+
+model DeliveryStaff {
+  id         String       @id @default(cuid())
+  fullName   String
+  phone      String
+  status     RecordStatus @default(ACTIVE)
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+  deliveries Delivery[]
+
+  @@index([fullName])
+  @@index([phone])
+  @@index([status])
+  @@map("delivery_staff")
+}
+
+model Delivery {
+  id              String         @id @default(cuid())
+  referenceNumber String         @unique
+  stockOutId      String         @unique
+  deliveryStaffId String
+  status          DeliveryStatus @default(ON_DELIVERY)
+  pickedUpAt      DateTime       @default(now())
+  deliveredAt     DateTime?
+  note            String?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deliveryStaff   DeliveryStaff  @relation(fields: [deliveryStaffId], references: [id])
+  stockOut        StockOut       @relation(fields: [stockOutId], references: [id])
+
+  @@index([deliveryStaffId])
+  @@index([status])
+  @@index([pickedUpAt])
+  @@map("deliveries")
+}
+
+model Reservation {
+  id              String            @id @default(cuid())
+  referenceNumber String            @unique
+  customerId      String
+  status          ReservationStatus @default(ACTIVE)
+  reservedAt      DateTime          @default(now())
+  expiresAt       DateTime?
+  note            String?
+  createdById     String
+  createdAt       DateTime          @default(now())
+  updatedAt       DateTime          @updatedAt
+  items           ReservationItem[]
+  createdBy       User              @relation("ReservationCreatedBy", fields: [createdById], references: [id])
+  customer        Customer          @relation(fields: [customerId], references: [id])
+
+  @@index([customerId])
+  @@index([status])
+  @@index([reservedAt])
+  @@index([createdById])
+  @@map("reservations")
+}
+
+model ReservationItem {
+  id            String      @id @default(cuid())
+  reservationId String
+  productId     String
+  quantity      Int
+  createdAt     DateTime    @default(now())
+  product       Product     @relation(fields: [productId], references: [id])
+  reservation   Reservation @relation(fields: [reservationId], references: [id], onDelete: Cascade)
+
+  @@unique([reservationId, productId])
+  @@index([productId])
+  @@map("reservation_items")
+}
+
+model Adjustment {
+  id              String              @id @default(cuid())
+  referenceNumber String              @unique
+  direction       AdjustmentDirection
+  status          AdjustmentStatus    @default(DRAFT)
+  reason          String
+  note            String?
+  createdById     String
+  approvedById    String?
+  approvedAt      DateTime?
+  createdAt       DateTime            @default(now())
+  updatedAt       DateTime            @updatedAt
+  items           AdjustmentItem[]
+  approvedBy      User?               @relation("AdjustmentApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  createdBy       User                @relation("AdjustmentCreatedBy", fields: [createdById], references: [id])
+
+  @@index([direction])
+  @@index([status])
+  @@index([createdById])
+  @@index([approvedById])
+  @@index([createdAt])
+  @@map("adjustments")
+}
+
+model AdjustmentItem {
+  id           String     @id @default(cuid())
+  adjustmentId String
+  productId    String
+  quantity     Int
+  note         String?
+  createdAt    DateTime   @default(now())
+  adjustment   Adjustment @relation(fields: [adjustmentId], references: [id], onDelete: Cascade)
+  product      Product    @relation(fields: [productId], references: [id])
+
+  @@unique([adjustmentId, productId])
+  @@index([productId])
+  @@map("adjustment_items")
+}
+
+model DamagedProduct {
+  id                    String       @id @default(cuid())
+  referenceNumber       String       @unique
+  productId             String
+  quantity              Int
+  reason                String
+  damagedAt             DateTime     @default(now())
+  recordedById          String
+  note                  String?
+  createdAt             DateTime     @default(now())
+  updatedAt             DateTime     @updatedAt
+  transferReceiptItemId String?      @unique
+  transferReference     String?
+  warehouseId           String       @default("default-warehouse")
+  sourceStoreName       String?
+  product               Product      @relation(fields: [productId], references: [id])
+  recordedBy            User         @relation(fields: [recordedById], references: [id])
+  transferReceiptItem   StockInItem? @relation(fields: [transferReceiptItemId], references: [id], onDelete: Restrict)
+  warehouse             Warehouse    @relation(fields: [warehouseId], references: [id])
+
+  @@index([warehouseId, damagedAt])
+  @@index([productId])
+  @@index([recordedById])
+  @@index([damagedAt])
+  @@map("damaged_products")
+}
+
+model StockVerification {
+  id               String                  @id @default(cuid())
+  referenceNumber  String                  @unique
+  status           VerificationStatus      @default(DRAFT)
+  verificationDate DateTime                @default(now())
+  note             String?
+  createdById      String
+  reviewedById     String?
+  approvedById     String?
+  reviewedAt       DateTime?
+  approvedAt       DateTime?
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+  items            StockVerificationItem[]
+  approvedBy       User?                   @relation("VerificationApprovedBy", fields: [approvedById], references: [id], onDelete: Restrict)
+  createdBy        User                    @relation("VerificationCreatedBy", fields: [createdById], references: [id])
+  reviewedBy       User?                   @relation("VerificationReviewedBy", fields: [reviewedById], references: [id], onDelete: Restrict)
+
+  @@index([status])
+  @@index([verificationDate])
+  @@index([createdById])
+  @@map("stock_verifications")
+}
+
+model StockVerificationItem {
+  id               String            @id @default(cuid())
+  verificationId   String
+  productId        String
+  systemQuantity   Int
+  physicalQuantity Int
+  difference       Int
+  note             String?
+  createdAt        DateTime          @default(now())
+  product          Product           @relation(fields: [productId], references: [id])
+  verification     StockVerification @relation(fields: [verificationId], references: [id], onDelete: Cascade)
+
+  @@unique([verificationId, productId])
+  @@index([productId])
+  @@map("stock_verification_items")
+}
+
+model Notification {
+  id            String           @id @default(cuid())
+  userId        String
+  type          NotificationType
+  title         String
+  message       String
+  referenceType ReferenceType?
+  referenceId   String?
+  isRead        Boolean          @default(false)
+  readAt        DateTime?
+  createdAt     DateTime         @default(now())
+  user          User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, isRead])
+  @@index([type])
+  @@index([createdAt])
+  @@index([referenceType, referenceId])
+  @@map("notifications")
+}
+
+model ActivityLog {
+  auditCorrection StockOutCorrection? @relation("Correction_audit")
+  id            String         @id @default(cuid())
+  userId        String?
+  action        ActivityAction
+  module        String
+  description   String
+  referenceType String?
+  referenceId   String?
+  oldData       Json?
+  newData       Json?
+  ipAddress     String?
+  userAgent     String?
+  createdAt     DateTime       @default(now())
+  warehouseId   String?
+  user          User?          @relation(fields: [userId], references: [id])
+  warehouse     Warehouse?     @relation(fields: [warehouseId], references: [id], onDelete: Restrict)
+
+  @@index([warehouseId])
+  @@index([userId])
+  @@index([action])
+  @@index([module])
+  @@index([referenceType, referenceId])
+  @@index([createdAt])
+  @@map("activity_logs")
+}
+
+model StoreSettings {
+  tagline             String?
+  website             String?
+  timezone            String?
+  openingTime         String?
+  closingTime         String?
+  id                  String   @id @default("default")
+  storeName           String   @default("My Store")
+  logoUrl             String?
+  address             String?
+  phone               String?
+  email               String?
+  defaultMinimumStock Int      @default(5)
+  allowNegativeStock  Boolean  @default(false)
+  defaultUnit         String   @default("Piece")
+  dateFormat          String   @default("dd/MM/yyyy")
+  pdfHeader           String?
+  pdfFooter           String?
+  pdfPageSize         String   @default("A4")
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+
+  @@map("store_settings")
+}
+
+model UserNotificationPreference {
+  id                String   @id @default(cuid())
+  userId            String   @unique
+  lowStock          Boolean  @default(true)
+  outOfStock        Boolean  @default(true)
+  stockIn           Boolean  @default(true)
+  stockOut          Boolean  @default(true)
+  delivery          Boolean  @default(true)
+  adjustment        Boolean  @default(true)
+  damagedProduct    Boolean  @default(true)
+  newProduct        Boolean  @default(true)
+  transferReceived  Boolean  @default(true)
+  stockVerification Boolean  @default(true)
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+  user              User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("user_notification_preferences")
+}
+
+model Branch {
+  id         String      @id @default(cuid())
+  name       String      @unique
+  warehouses Warehouse[]
+
+  @@map("branches")
+}
+
+model Warehouse {
+  id           String            @id @default(cuid())
+  name         String
+  branchId     String
+  status       RecordStatus      @default(ACTIVE)
+  activityLogs ActivityLog[]
+  damage       DamagedProduct[]
+  inventory    Inventory[]
+  movements    StockMovement[]
+  incoming     StockOut[]        @relation("TransferDestination")
+  outgoing     StockOut[]        @relation("TransferSource")
+  users        WarehouseAccess[]
+  branch       Branch            @relation(fields: [branchId], references: [id])
+
+  @@unique([branchId, name])
+  @@map("warehouses")
+}
+
+model WarehouseAccess {
+  userId      String
+  warehouseId String
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  warehouse   Warehouse @relation(fields: [warehouseId], references: [id], onDelete: Cascade)
+
+  @@id([userId, warehouseId])
+  @@index([warehouseId])
+  @@map("warehouse_access")
+}
+
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+
+enum CustomerType {
+  INDIVIDUAL
+  BUSINESS
+}
+
+enum StockInType {
+  NEW_STOCK
+  CUSTOMER_RETURN
+  TRANSFER_IN
+  OPENING_BALANCE
+}
+
+enum StockOutType {
+  CUSTOMER
+  CASH_CUSTOMER
+  SAMPLE
+  TRANSFER_OUT
+}
+
+enum StockOutStatus {
+  PARTIALLY_COMPLETED
+  COMPLETED
+}
+
+enum StockMovementType {
+  STOCK_IN
+  STOCK_OUT
+  ADJUSTMENT_IN
+  ADJUSTMENT_OUT
+  DAMAGED_OUT
+}
+
+enum MovementDirection {
+  IN
+  OUT
+}
+
+enum DeliveryStatus {
+  ON_DELIVERY
+  DELIVERED
+  NOT_DELIVERED
+}
+
+enum ReservationStatus {
+  ACTIVE
+  COMPLETED
+  CANCELLED
+}
+
+enum VerificationStatus {
+  DRAFT
+  REVIEWED
+  APPROVED
+  CANCELLED
+}
+
+enum AdjustmentDirection {
+  INCREASE
+  DECREASE
+}
+
+enum AdjustmentStatus {
+  DRAFT
+  APPROVED
+  CANCELLED
+}
+
+enum NotificationType {
+  LOW_STOCK
+  OUT_OF_STOCK
+  STOCK_IN
+  STOCK_OUT
+  DELIVERY
+  ADJUSTMENT
+  DAMAGED_PRODUCT
+  NEW_PRODUCT
+  TRANSFER_RECEIVED
+  STOCK_VERIFICATION
+}
+
+enum ReferenceType {
+  STOCK_OUT_CORRECTION
+  STOCK_IN
+  STOCK_OUT
+  ADJUSTMENT
+  DAMAGED_PRODUCT
+  RESERVATION
+  STOCK_VERIFICATION
+  DELIVERY
+  PRODUCT
+}
+
+enum ActivityAction {
+  CREATE
+  UPDATE
+  DELETE
+  LOGIN
+  LOGOUT
+  STOCK_IN
+  STOCK_OUT
+  ADJUSTMENT
+  APPROVE
+  CANCEL
+  STATUS_CHANGE
+  RESTORE
+}
+
+enum StockInStatus {
+  RECEIVED
+}
+
+enum TransferStatus {
+  DISPATCHED
+  PARTIALLY_RECEIVED
+  COMPLETED
+}
+
+model StockOutCorrection {
+  id          String @id
+  requestId   String @unique
+  requestHash String
+  postedAt    DateTime @default(now())
+  issueDate   DateTime
+  reference   String
+  reason      String
+  snapshot    Json
+  itemId String @unique
+  item StockOutItem @relation("Correction_item", fields: [itemId], references: [id], onDelete: Restrict)
+  originalId String @unique
+  original StockMovement @relation("Correction_original", fields: [originalId], references: [id], onDelete: Restrict)
+  reversalId String @unique
+  reversal StockMovement @relation("Correction_reversal", fields: [reversalId], references: [id], onDelete: Restrict)
+  replacementId String @unique
+  replacement StockMovement @relation("Correction_replacement", fields: [replacementId], references: [id], onDelete: Restrict)
+  auditId String @unique
+  audit ActivityLog @relation("Correction_audit", fields: [auditId], references: [id], onDelete: Restrict)
+
+  @@map("stock_out_corrections")
 }

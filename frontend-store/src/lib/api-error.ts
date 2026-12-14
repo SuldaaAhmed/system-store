@@ -1,3 +1,0 @@
-// API error helpers
-
-export {};
