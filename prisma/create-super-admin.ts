@@ -93,7 +93,11 @@ async function main() {
             description: "Super Admin password reset by local setup and sessions revoked.",
           }, tx);
           return [account];
-        }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
+        }, {
+  isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+  maxWait: 15000,
+  timeout: 30000,
+});
 
         if (!accounts.length) console.log("No Super Admin account exists.");
         for (const account of accounts) {
