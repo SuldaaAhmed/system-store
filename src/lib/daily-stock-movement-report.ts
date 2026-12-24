@@ -34,7 +34,13 @@ export async function getDailyStockMovementReport(period: Period) {
     prisma.$queryRaw<MovementTotal[]>` 
       WITH posted AS (
         -- Restate the original issue once. The two correction postings remain in raw history.
-        SELECT COALESCE(corrected."productId", movement."productId") AS "productId", movement.direction, movement.quantity,
+        SELECT COALESCE(corrected."productId", movement."productId") AS "productId",
+          CASE WHEN movement."referenceType" = 'STOCK_IN' THEN 'IN'
+               WHEN movement."referenceType" = 'STOCK_OUT' THEN 'OUT'
+               ELSE movement.direction END AS direction,
+          CASE WHEN (movement."referenceType" = 'STOCK_IN' AND movement.direction = 'OUT')
+                 OR (movement."referenceType" = 'STOCK_OUT' AND movement.direction = 'IN')
+               THEN -movement.quantity ELSE movement.quantity END AS quantity,
           COALESCE(receipt.date, issue.date, movement."performedAt")::date AS day
         FROM stock_movements AS movement
         LEFT JOIN stock_out_corrections AS correction ON correction."originalId" = movement.id

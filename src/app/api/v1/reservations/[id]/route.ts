@@ -55,7 +55,12 @@ export async function GET(
 
     return NextResponse.json({
       success: true,
-      data: (await flagShortages([reservation]))[0],
+      data: { ...(await flagShortages([reservation]))[0],
+        stockOutId: reservation.status === "COMPLETED" ? ((await prisma.activityLog.findFirst({
+          where: { module:"RESERVATION", referenceId:id, newData:{ path:["stockOutId"], string_starts_with:""} },
+          orderBy:{createdAt:"desc"}
+        }))?.newData as {stockOutId?:string}|null)?.stockOutId : undefined
+      },
     });
   } catch (error) {
     console.error("GET RESERVATION ERROR:", error);
@@ -86,7 +91,7 @@ export async function PATCH(
     );
     const hasItems = Object.prototype.hasOwnProperty.call(body, "items");
 
-    if (!hasNote && !hasExpiresAt && !hasItems) {
+    if (!hasNote && !hasExpiresAt && !hasItems && !body.customerId) {
       return NextResponse.json(
         {
           success: false,
@@ -202,6 +207,7 @@ export async function PATCH(
           throw new Error("RESERVATION_NOT_FOUND");
         }
 
+        if (body.updatedAt !== undefined && existing.updatedAt.toISOString() !== body.updatedAt) throw new Error("STALE");
         if (existing.status !== "ACTIVE") {
           throw new Error("RESERVATION_NOT_ACTIVE");
         }
@@ -214,6 +220,12 @@ export async function PATCH(
         }
         const updateData: Prisma.ReservationUpdateInput = {};
 
+        if (body.customerId !== undefined && body.customerId !== existing.customerId) {
+          if (typeof body.customerId !== "string" || !body.updatedAt || !await tx.customer.findFirst({
+            where: {id:body.customerId, status:"ACTIVE"}
+          })) throw new Error("STALE");
+          updateData.customer = {connect:{id:body.customerId}};
+        }
         if (hasNote) {
           updateData.note = body.note?.trim() || null;
         }
@@ -300,14 +312,14 @@ export async function PATCH(
               reservationId: id,
               productId: item.productId,
               quantity: item.quantity,
-              note: item.note?.trim() || null,
+
             })),
           });
         }
 
         const updated = await tx.reservation.update({
           where: { id },
-          data: updateData,
+          data: { ...updateData, updatedAt:new Date(Math.max(Date.now(),existing.updatedAt.getTime()+1)) },
           include: reservationInclude,
         });
 
@@ -316,7 +328,7 @@ export async function PATCH(
             userId: auth.user!.id,
             action: "UPDATE",
             module: "RESERVATION",
-            description: `Updated reservation ${existing.referenceNumber}.`,
+            description: `Updated reservation ${existing.referenceNumber}. ${typeof body.reason === "string" ? body.reason.slice(0,500) : ""}`,
             referenceType: "RESERVATION",
             referenceId: id,
             oldData: JSON.parse(JSON.stringify(existing)),
@@ -338,6 +350,8 @@ export async function PATCH(
       data: result,
     });
   } catch (error) {
+    if (error instanceof Error && (error.message === "STALE" || ("code" in error && error.code === "P2034")))
+      return NextResponse.json({success:false,message:"Check the customer and reload this reservation."},{status:409});
     console.error("PATCH RESERVATION ERROR:", error);
 
     if (error instanceof Error) {

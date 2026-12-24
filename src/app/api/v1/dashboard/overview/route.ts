@@ -127,7 +127,7 @@ export async function GET(request: NextRequest) {
         },
       }),
 
-      // Total quantity issued to customers today.
+      // Total quantity issued today across ALL stock-out types.
       prisma.stockOutItem.aggregate({
         where: {
           stockOut: {
@@ -136,9 +136,8 @@ export async function GET(request: NextRequest) {
                 gte: start,
                 lt: end,
               },
-              status: "COMPLETED",
-              type: {
-                in: ["CUSTOMER", "CASH_CUSTOMER"],
+              status: {
+                in: ["COMPLETED", "PARTIALLY_COMPLETED"],
               },
               OR: [
                 { sourceWarehouseId: null },

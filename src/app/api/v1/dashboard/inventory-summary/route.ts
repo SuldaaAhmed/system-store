@@ -1,5 +1,5 @@
+import { businessMovement, dashboardMovements } from "@/lib/business-movement";
 import { NextRequest, NextResponse } from "next/server";
-import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permission-guard";
 
 export async function GET(request: NextRequest) {
@@ -21,11 +21,8 @@ export async function GET(request: NextRequest) {
   });
   const byDate = new Map(points.map(point => [point.date, point]));
   try {
-    const movements = await prisma.stockMovement.findMany({
-      where: { warehouseId: "default-warehouse", referenceType: { not: "STOCK_OUT_CORRECTION" }, performedAt: { gte: start, lte: now } },
-      select: { performedAt: true, direction: true, quantity: true },
-    });
-    for (const movement of movements) {
+    const movements = await dashboardMovements(start,now);
+    for (const movement of movements.map(businessMovement)) {
       const point = byDate.get(dateKey(movement.performedAt));
       if (point) point[movement.direction === "IN" ? "stockIn" : "stockOut"] += movement.quantity;
     }

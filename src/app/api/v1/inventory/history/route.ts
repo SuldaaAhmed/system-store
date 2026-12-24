@@ -1,3 +1,4 @@
+import { businessTotals } from "@/lib/business-movement";
 import { correctionLinks, describeMovement } from "@/services/movement-display";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -174,7 +175,7 @@ export async function GET(request: NextRequest) {
       }),
 
       prisma.stockMovement.groupBy({
-        by: ["direction"],
+        by: ["direction","referenceType"],
         where: { ...where, warehouseId: "default-warehouse" },
         _sum: {
           quantity: true,
@@ -182,14 +183,7 @@ export async function GET(request: NextRequest) {
       }),
     ]);
 
-    const totalIn =
-      summary.find((item) => item.direction === "IN")?._sum
-        .quantity ?? 0;
-
-    const totalOut =
-      summary.find((item) => item.direction === "OUT")?._sum
-        .quantity ?? 0;
-
+    const { IN: totalIn, OUT: totalOut } = businessTotals(summary);
     return NextResponse.json(
       {
         success: true,

@@ -1,3 +1,4 @@
+import { businessMovement } from "@/lib/business-movement";
 
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -115,17 +116,17 @@ export async function GET(
         where: { ...movementWhere, warehouseId: "default-warehouse" },
         select: {
           movementType: true,
-          direction: true,
+          referenceType: true, direction: true,
           quantity: true,
         },
       }),
     ]);
 
-    const totalIn30d = movements30d
+    const totalIn30d = movements30d.map(businessMovement)
       .filter((movement) => movement.direction === "IN")
       .reduce((total, movement) => total + movement.quantity, 0);
 
-    const totalOut30d = movements30d
+    const totalOut30d = movements30d.map(businessMovement)
       .filter((movement) => movement.direction === "OUT")
       .reduce((total, movement) => total + movement.quantity, 0);
 

@@ -1,3 +1,4 @@
+import { businessTotals } from "@/lib/business-movement";
 import { correctionLinks, describeMovement } from "@/services/movement-display";
 
 import { NextRequest, NextResponse } from "next/server";
@@ -191,7 +192,7 @@ export async function GET(
         },
       }),
       prisma.stockMovement.groupBy({
-        by: ["direction"],
+        by: ["direction", "referenceType"],
         where: { ...where, warehouseId: "default-warehouse", originalCorrection: null, reversalCorrection: null },
         _sum: { quantity: true },
       }),
@@ -203,8 +204,8 @@ export async function GET(
       data: {
         product,
         summary: {
-          totalIn: posted.find(row => row.direction === "IN")?._sum.quantity ?? 0,
-          totalOut: posted.find(row => row.direction === "OUT")?._sum.quantity ?? 0,
+          totalIn: businessTotals(posted).IN,
+          totalOut: businessTotals(posted).OUT,
           totalMovements: summary._count.id,
           totalMovementQuantity: summary._sum.quantity ?? 0,
           currentStock: product.inventory?.currentQuantity ?? 0,

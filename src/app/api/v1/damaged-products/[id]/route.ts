@@ -100,6 +100,10 @@ export async function PATCH(
       return errorResponse("Damaged product record not found.", 404);
     }
 
+    if (body.updatedAt !== undefined && body.updatedAt !== existing.updatedAt.toISOString()) {
+      return errorResponse("Record changed. Reload before editing.", 409);
+    }
+
     const reason =
       body.reason !== undefined
         ? String(body.reason).trim()

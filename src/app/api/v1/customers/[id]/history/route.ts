@@ -1,3 +1,4 @@
+
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permission-guard";
@@ -10,6 +11,40 @@ type RouteContext = {
   params: Promise<{ id: string }>;
 };
 
+const NAIROBI_OFFSET = "+03:00";
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+
+// ==========================================
+// NAIROBI DATE RANGE
+// ==========================================
+
+function isValidDateOnly(value: string): boolean {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day));
+
+  return (
+    date.getUTCFullYear() === year &&
+    date.getUTCMonth() === month - 1 &&
+    date.getUTCDate() === day
+  );
+}
+
+function getNairobiDateRange(from: string, to: string) {
+  const start = new Date(`${from}T00:00:00.000${NAIROBI_OFFSET}`);
+  const endOfSelectedDay = new Date(
+    `${to}T00:00:00.000${NAIROBI_OFFSET}`
+  );
+
+  return {
+    gte: start,
+    lt: new Date(endOfSelectedDay.getTime() + ONE_DAY_MS),
+  };
+}
+
 // ==========================================
 // GET CUSTOMER ACTIVITY HISTORY
 // ==========================================
@@ -19,7 +54,6 @@ export async function GET(
   { params }: RouteContext
 ) {
   try {
-    // Check permission
     const auth = await requirePermission(request, "customers.read");
 
     if (auth.response) return auth.response;
@@ -36,7 +70,10 @@ export async function GET(
       );
     }
 
-    // Query parameters
+    // ==========================================
+    // QUERY PARAMETERS
+    // ==========================================
+
     const { searchParams } = new URL(request.url);
 
     const page = Math.max(
@@ -53,6 +90,8 @@ export async function GET(
     );
 
     const activityType = searchParams.get("type");
+    const from = searchParams.get("from");
+    const to = searchParams.get("to");
 
     if (
       activityType &&
@@ -61,13 +100,49 @@ export async function GET(
       return NextResponse.json(
         {
           success: false,
-          message: "Type must be ALL, STOCK_IN or STOCK_OUT.",
+          message:
+            "Type must be ALL, STOCK_IN, STOCK_OUT or RESERVATION.",
         },
         { status: 400 }
       );
     }
 
-    // Check customer exists
+    // Date range must be supplied together.
+    if ((from && !to) || (!from && to)) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Both from and to dates are required.",
+        },
+        { status: 400 }
+      );
+    }
+
+    if (
+      from &&
+      to &&
+      (!isValidDateOnly(from) ||
+        !isValidDateOnly(to) ||
+        from > to)
+    ) {
+      return NextResponse.json(
+        {
+          success: false,
+          message: "Invalid date range.",
+        },
+        { status: 400 }
+      );
+    }
+
+    const summaryDateFilter =
+      from && to
+        ? { date: getNairobiDateRange(from, to) }
+        : {};
+
+    // ==========================================
+    // CUSTOMER
+    // ==========================================
+
     const customer = await prisma.customer.findUnique({
       where: { id },
       select: {
@@ -91,25 +166,78 @@ export async function GET(
       );
     }
 
-    const reservationsAuth = await requirePermission(request, "reservations.read");
-    const deliveryAuth = await requirePermission(request, "deliveries.read");
-    if (activityType === "RESERVATION" && reservationsAuth.response) return reservationsAuth.response;
-    const reservations = reservationsAuth.response || activityType === "STOCK_IN" || activityType === "STOCK_OUT"
-      ? [] : await prisma.reservation.findMany({
-          where: { customerId: id },
-          include: { items: { include: { product: { select: { name: true, unit: true } } } } },
-        });
-    const reservationHistory = reservations.map(row => ({
-      id: row.id, activityType: "RESERVATION", referenceNumber: row.referenceNumber,
-      date: row.reservedAt, createdAt: row.createdAt, note: row.note,
-      status: row.status === "ACTIVE" && row.expiresAt && row.expiresAt <= new Date() ? "EXPIRED" : row.status,
-      items: row.items.map(i => ({ productId: i.productId, productName: i.product.name, unit: i.product.unit, quantity: i.quantity })),
-      totalQuantity: row.items.reduce((n, i) => n + i.quantity, 0), totalItems: row.items.length,
+    // ==========================================
+    // PERMISSIONS
+    // ==========================================
+
+    const reservationsAuth = await requirePermission(
+      request,
+      "reservations.read"
+    );
+
+    const deliveryAuth = await requirePermission(
+      request,
+      "deliveries.read"
+    );
+
+    // ==========================================
+    // RESERVATIONS HISTORY
+    // ==========================================
+
+    const reservations =
+      reservationsAuth.response ||
+      activityType === "STOCK_IN" ||
+      activityType === "STOCK_OUT"
+        ? []
+        : await prisma.reservation.findMany({
+            where: { customerId: id },
+            include: {
+              items: {
+                include: {
+                  product: {
+                    select: {
+                      name: true,
+                      unit: true,
+                    },
+                  },
+                },
+              },
+            },
+          });
+
+    const reservationHistory = reservations.map((row) => ({
+      id: row.id,
+      activityType: "RESERVATION",
+      referenceNumber: row.referenceNumber,
+      date: row.reservedAt,
+      createdAt: row.createdAt,
+      note: row.note,
+      status:
+        row.status === "ACTIVE" &&
+        row.expiresAt &&
+        row.expiresAt <= new Date()
+          ? "EXPIRED"
+          : row.status,
+      items: row.items.map((item) => ({
+        productId: item.productId,
+        productName: item.product.name,
+        unit: item.product.unit,
+        quantity: item.quantity,
+      })),
+      totalQuantity: row.items.reduce(
+        (total, item) => total + item.quantity,
+        0
+      ),
+      totalItems: row.items.length,
     }));
 
-    // Get Stock In customer returns
+    // ==========================================
+    // ACTIVITY HISTORY QUERIES
+    // ==========================================
+
     const stockInsPromise =
-      activityType === "RESERVATION" || activityType === "STOCK_OUT"
+      activityType === "RESERVATION" ||
+      activityType === "STOCK_OUT"
         ? Promise.resolve([])
         : prisma.stockIn.findMany({
             where: {
@@ -143,9 +271,9 @@ export async function GET(
             },
           });
 
-    // Get Stock Out customer records
     const stockOutsPromise =
-      activityType === "RESERVATION" || activityType === "STOCK_IN"
+      activityType === "RESERVATION" ||
+      activityType === "STOCK_IN"
         ? Promise.resolve([])
         : prisma.stockOut.findMany({
             where: {
@@ -153,7 +281,16 @@ export async function GET(
               type: "CUSTOMER",
             },
             select: {
-              delivery: deliveryAuth.response ? false : { select: { referenceNumber: true, status: true, pickedUpAt: true, deliveredAt: true } },
+              delivery: deliveryAuth.response
+                ? false
+                : {
+                    select: {
+                      referenceNumber: true,
+                      status: true,
+                      pickedUpAt: true,
+                      deliveredAt: true,
+                    },
+                  },
               id: true,
               referenceNumber: true,
               type: true,
@@ -184,7 +321,10 @@ export async function GET(
       stockOutsPromise,
     ]);
 
-    // Format Stock In history
+    // ==========================================
+    // FORMAT STOCK IN HISTORY
+    // ==========================================
+
     const stockInHistory = stockIns.map((record) => ({
       id: record.id,
       activityType: "STOCK_IN",
@@ -210,7 +350,10 @@ export async function GET(
       ),
     }));
 
-    // Format Stock Out history
+    // ==========================================
+    // FORMAT STOCK OUT HISTORY
+    // ==========================================
+
     const stockOutHistory = stockOuts.map((record) => ({
       id: record.id,
       activityType: "STOCK_OUT",
@@ -236,34 +379,92 @@ export async function GET(
       ),
     }));
 
-    // Combine both histories
+    // ==========================================
+    // COMBINE AND PAGINATE HISTORY
+    // ==========================================
+
     const allHistory = [
       ...stockInHistory,
       ...stockOutHistory,
       ...reservationHistory,
     ].sort(
-      (a, b) => b.date.getTime() - a.date.getTime() || b.id.localeCompare(a.id)
+      (a, b) =>
+        b.date.getTime() - a.date.getTime() ||
+        b.id.localeCompare(a.id)
     );
 
-    // Pagination after combining records
     const total = allHistory.length;
     const skip = (page - 1) * limit;
-
     const history = allHistory.slice(skip, skip + limit);
 
-    // Summary
-    const totalStockInRecords = stockInHistory.length;
-    const totalStockOutRecords = stockOutHistory.length;
+    // ==========================================
+    // INDEPENDENT CUSTOMER QUANTITY SUMMARY
+    // ==========================================
+    // These queries intentionally ignore:
+    // - Activity History type filter
+    // - Activity History pagination
+    //
+    // Stock Out uses its own Stock Out date.
+    // Customer Return uses its own Return date.
 
-    const totalReturnedQuantity = stockInHistory.reduce(
-      (total, record) => total + record.totalQuantity,
+    const [summaryStockIns, summaryStockOuts] = await Promise.all([
+      prisma.stockIn.findMany({
+        where: {
+          customerId: id,
+          type: "CUSTOMER_RETURN",
+          ...summaryDateFilter,
+        },
+        select: {
+          items: {
+            select: {
+              receivedQuantity: true,
+            },
+          },
+        },
+      }),
+
+      prisma.stockOut.findMany({
+        where: {
+          customerId: id,
+          type: "CUSTOMER",
+          ...summaryDateFilter,
+        },
+        select: {
+          items: {
+            select: {
+              quantity: true,
+            },
+          },
+        },
+      }),
+    ]);
+
+    const totalReturnedQuantity = summaryStockIns.reduce(
+      (total, record) =>
+        total +
+        record.items.reduce(
+          (itemTotal, item) => itemTotal + item.receivedQuantity,
+          0
+        ),
       0
     );
 
-    const totalStockOutQuantity = stockOutHistory.reduce(
-      (total, record) => total + record.totalQuantity,
+    const totalStockOutQuantity = summaryStockOuts.reduce(
+      (total, record) =>
+        total +
+        record.items.reduce(
+          (itemTotal, item) => itemTotal + item.quantity,
+          0
+        ),
       0
     );
+
+    const totalStockInRecords = summaryStockIns.length;
+    const totalStockOutRecords = summaryStockOuts.length;
+
+    // ==========================================
+    // RESPONSE
+    // ==========================================
 
     return NextResponse.json({
       success: true,
@@ -276,6 +477,8 @@ export async function GET(
           totalStockOutRecords,
           totalReturnedQuantity,
           totalStockOutQuantity,
+          netQuantity:
+            totalStockOutQuantity - totalReturnedQuantity,
         },
         history,
       },
