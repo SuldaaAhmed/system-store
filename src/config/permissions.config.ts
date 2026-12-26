@@ -22,6 +22,10 @@ export const PERMISSIONS = {
   productsUpdate: "products.update",
   productsDelete: "products.delete",
 
+  salesRead: "sales.read",
+  salesCreate: "sales.create",
+  salesUpdate: "sales.update",
+
   customersRead: "customers.read",
   customersCreate: "customers.create",
   customersUpdate: "customers.update",

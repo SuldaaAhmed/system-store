@@ -213,6 +213,12 @@ model StockMovement {
 }
 
 model StockIn {
+  senderPosition       String?
+  dispatchReference    String?
+  driverName           String?
+  driverPhone          String?
+  vehicleRegistration  String?
+  vehicleType          String?
   id                   String        @id @default(cuid())
   referenceNumber      String        @unique
   type                 StockInType
@@ -267,7 +273,23 @@ model StockInItem {
   @@map("stock_in_items")
 }
 
+model Sales {
+  id        String     @id @default(cuid())
+  name      String
+  phone     String?
+  note      String?
+  isActive  Boolean    @default(true)
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  orders    StockOut[]
+
+  @@map("sales")
+}
+
 model StockOut {
+  invoiceNumber          String?
+  salesId                String?
+  sales                  Sales?          @relation(fields: [salesId], references: [id], onDelete: Restrict)
   id                     String          @id @default(cuid())
   referenceNumber        String          @unique
   type                   StockOutType
@@ -317,6 +339,7 @@ model StockOut {
   @@index([customerId])
   @@index([recordedById])
   @@index([transferReceivedAt])
+  @@index([salesId, date])
   @@map("stock_outs")
 }
 

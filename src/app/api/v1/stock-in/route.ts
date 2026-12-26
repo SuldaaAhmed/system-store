@@ -111,6 +111,12 @@ export async function GET(request: NextRequest) {
       ...(search
         ? {
             OR: [
+              { vehicleRegistration: { contains: search, mode: "insensitive" } },
+              { driverName: { contains: search, mode: "insensitive" } },
+              { driverPhone: { contains: search, mode: "insensitive" } },
+              { contactPerson: { contains: search, mode: "insensitive" } },
+              { phone: { contains: search, mode: "insensitive" } },
+              { dispatchReference: { contains: search, mode: "insensitive" } },
               {
                 referenceNumber: {
                   contains: search,

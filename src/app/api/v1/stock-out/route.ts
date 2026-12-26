@@ -107,6 +107,7 @@ export async function GET(request: NextRequest) {
 
     if (search) {
       where.OR = [
+        { invoiceNumber: { contains: search, mode: "insensitive" } },
         {
           referenceNumber: {
             contains: search,
@@ -178,6 +179,7 @@ export async function GET(request: NextRequest) {
       prisma.stockOut.findMany({
         where,
         include: {
+          sales: { select: { id: true, name: true } },
           customer: {
             select: {
               id: true,

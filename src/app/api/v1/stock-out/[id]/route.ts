@@ -28,6 +28,7 @@ export async function GET(
       include: {
         sourceWarehouse: { select: { name: true } },
         destinationWarehouse: { select: { name: true } },
+        sales: { select: { id: true, name: true } },
         customer: true,
         items: {
           include: {
@@ -225,6 +226,7 @@ export async function PATCH(
         where: { id },
         data,
         include: {
+          sales: { select: { id: true, name: true } },
           customer: true,
           items: {
             include: {

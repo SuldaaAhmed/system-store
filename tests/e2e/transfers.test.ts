@@ -57,6 +57,7 @@ test("manual transfers affect only Main Warehouse and roll back every write on f
     })).currentQuantity;
     const receipt = {
       requestId: randomUUID(), sourceStoreName: "External store never registered",
+      senderName: "Sender", driverName: "Driver", driverPhone: "0611234567", vehicleRegistration: "T123",
       items: [{ productId, receivedQuantity: 100, damagedQuantity: 0, missingQuantity: 0 }],
     };
     const dispatch = {
@@ -146,9 +147,10 @@ test("manual transfers affect only Main Warehouse and roll back every write on f
     await successful(await sample.POST(req("/stock-out/sample", {
       ...regularItem, quantity: 1, sampleTakenBy: "Operator", sampleGivenTo: "Customer", samplePurpose: "Fixture",
     })));
-    await successful(await cash.POST(req("/stock-out/cash-customer", { ...regularItem, quantity: 1, cashCustomerName: "Cash buyer" })));
+    const salesId = (await prisma.sales.create({ data: { name: "Fixture sales" } })).id;
+    await successful(await cash.POST(req("/stock-out/cash-customer", { ...regularItem, quantity: 1, salesId, cashCustomerName: "Cash buyer" })));
     const buyer = await prisma.customer.create({ data: { fullName: "Registered buyer", phone: "0712345678" } });
-    await successful(await customer.POST(req("/stock-out/customer", { ...regularItem, quantity: 1, customerId: buyer.id })));
+    await successful(await customer.POST(req("/stock-out/customer", { ...regularItem, quantity: 1, salesId, customerId: buyer.id })));
     await successful(await damage.POST(req("/damaged-products", { ...regularItem, quantity: 1, reason: "Broken" })));
     const adjustment = await prisma.adjustment.create({ data: {
       referenceNumber: "TEST-ADJUSTMENT", direction: "INCREASE", reason: "Fixture", createdById: actor.id,

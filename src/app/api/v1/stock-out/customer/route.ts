@@ -1,3 +1,5 @@
+import { invoiceNumber } from "@/services/invoice-number";
+import { InvalidSales, requireActiveSales } from "@/services/sales";
 import { issueAvailableStock, InsufficientStock } from "@/services/stock-calculation.service";
 import { notifyStockOut } from "@/services/notification.service";
 import { stockRequest, stockConflict } from "@/services/stock-request";
@@ -29,6 +31,10 @@ export async function POST(request: NextRequest) {
     const body = await request.json().catch(() => null);
     const identity = await stockRequest(request, body, auth.user.id, false);
     if (identity.response) return identity.response;
+    const invoice = invoiceNumber.safeParse(body.invoiceNumber);
+    if (!invoice.success) {
+      return NextResponse.json({ success: false, message: "Enter an invoice number of up to 60 characters." }, { status: 400 });
+    }
 
     const {
       customerId,
@@ -143,6 +149,7 @@ export async function POST(request: NextRequest) {
     // Critical inventory and stock-out operations remain atomic.
     const result = await prisma.$transaction(
       async (tx) => {
+        const salesId = await requireActiveSales(tx, body.salesId);
         const { stockAfter, stockBefore } = await issueAvailableStock(tx, productId, quantity);
         const referenceNumber = await generateReferenceNumber("STOCK_OUT", tx);
         const deliveryReferenceNumber = deliveryStaffId
@@ -155,6 +162,8 @@ export async function POST(request: NextRequest) {
             dispatchRequestHash: identity.hash,
             type: "CUSTOMER",
             customerId,
+            salesId,
+            invoiceNumber: invoice.data,
             date: stockOutDate,
             note: note?.trim() || null,
             recordedById: auth.user.id,
@@ -242,6 +251,9 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof InvalidSales) {
+      return NextResponse.json({ success: false, message: error.message }, { status: 400 });
+    }
     const conflict = stockConflict(error);
     if (conflict) return conflict;
 

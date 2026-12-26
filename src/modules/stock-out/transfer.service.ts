@@ -1,3 +1,4 @@
+import { invoiceNumber } from "@/services/invoice-number";
 import { createHash, randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
@@ -28,9 +29,20 @@ const dispatchSchema = z.strictObject({
   vehicleType: note,
   items: z.array(z.strictObject({ productId: required, quantity: quantity.min(1), note })).min(1).max(100),
 });
+const optionalText = z.string().trim().max(200).optional().transform(value => value || undefined);
+const phone = z.string().trim().max(40).regex(/^\+?[\d ()-]+$/).refine(value => /\d/.test(value), "Enter a phone number");
 const receiptSchema = z.strictObject({
   ...common,
   sourceStoreName: required,
+  senderName: required,
+  senderPhone: z.union([phone, z.literal("")]).optional(),
+  senderPosition: optionalText,
+  dispatchReference: optionalText,
+  driverName: required,
+  driverPhone: phone,
+  vehicleRegistration: required,
+  vehicleType: z.enum(["Truck", "Trailer", "Pickup", "Van", "Container Truck", "Other", ""]).optional(),
+  invoiceNumber: invoiceNumber.optional(),
   items: z.array(z.strictObject({
     productId: required, expectedQuantity: quantity.optional(), receivedQuantity: quantity,
     damagedQuantity: quantity, missingQuantity: quantity, note,
@@ -178,7 +190,11 @@ export async function receiveTransfer(actor: TransferActor, body: unknown) {
     const receipt = await tx.stockIn.create({
       data: {
         referenceNumber, type: "TRANSFER_IN", transferReference: referenceNumber,
-        sourceStoreName: input.sourceStoreName, date, note: input.note, receivedById: actor.id,
+        contactPerson: input.senderName, phone: input.senderPhone || null,
+        senderPosition: input.senderPosition, dispatchReference: input.dispatchReference,
+        driverName: input.driverName, driverPhone: input.driverPhone,
+        vehicleRegistration: input.vehicleRegistration, vehicleType: input.vehicleType || null,
+        invoiceNumber: input.invoiceNumber, sourceStoreName: input.sourceStoreName, date, note: input.note, receivedById: actor.id,
         receiptRequestId: input.requestId, receiptRequestHash: hash, items: { create: input.items },
       },
       include: { items: true },

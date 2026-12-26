@@ -83,6 +83,9 @@ const permissions: PermissionDefinition[] = [
     { key: "reservations.cancel", module: "reservations", action: "cancel", description: "Cancel reservations" },
 
     // Customers
+    { key: "sales.read", module: "sales", action: "read", description: "View Sales" },
+    { key: "sales.create", module: "sales", action: "create", description: "Register Sales" },
+    { key: "sales.update", module: "sales", action: "update", description: "Edit and deactivate Sales" },
     { key: "customers.create", module: "customers", action: "create", description: "Create customers" },
     { key: "customers.read", module: "customers", action: "read", description: "View customers" },
     { key: "customers.update", module: "customers", action: "update", description: "Update customers" },
@@ -195,6 +198,9 @@ const managerPermissions = [
     "reservations.read",
     "reservations.update",
     "reservations.cancel",
+    "sales.read",
+    "sales.create",
+    "sales.update",
     "customers.create",
     "customers.read",
     "customers.update",

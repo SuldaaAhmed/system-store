@@ -251,6 +251,9 @@ export async function PATCH(
             ? value.trim() || null
             : null;
 
+        if (field === "contactPerson" && existing.driverName && !cleanValue) {
+          return NextResponse.json({ success: false, message: "Sender name is required." }, { status: 400 });
+        }
         oldData[field] = existing[field];
         newData[field] = cleanValue;
         updates[field] = cleanValue;

@@ -10,7 +10,7 @@
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
-    "test": "tsx --test tests/e2e/stock-in.test.ts tests/e2e/stock-out.test.ts tests/e2e/delivery.test.ts"
+    "test": "tsx --test tests/e2e/stock-in.test.ts tests/e2e/stock-out.test.ts tests/e2e/delivery.test.ts tests/e2e/sales.test.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

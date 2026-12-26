@@ -1,3 +1,5 @@
+import { invoiceNumber } from "@/services/invoice-number";
+import { requireActiveSales } from "@/services/sales";
 import { assertAvailableStock } from "@/services/stock-calculation.service";
 import { generateModuleReference } from "@/services/reference-generator.service";
 import { stockoutRepository } from "./stock-out.repository";
@@ -18,9 +20,10 @@ export const stockoutService = {
     if (type === "CUSTOMER" && !body.customerId) throw new Error("Registered customer is required for CUSTOMER stock out.");
     if (type === "SAMPLE" && (!body.sampleTakenBy || !body.sampleGivenTo)) throw new Error("Sample Taken By and Sample Given To are required.");
     return prisma.$transaction(async (tx) => {
+      const salesId = type === "CUSTOMER" || type === "CASH_CUSTOMER" ? await requireActiveSales(tx, body.salesId) : null;
       const products = await tx.product.findMany({ where: { id: { in: items.map((x: any) => x.productId) }, status: "ACTIVE" }, select: { id: true } });
       if (products.length !== items.length) throw new Error("One or more products are missing or inactive.");
-      const record = await tx.stockOut.create({ data: { referenceNumber: await generateModuleReference("stockOut", tx), type, customerId: body.customerId ?? null, cashCustomerName: body.cashCustomerName ?? null, cashCustomerPhone: body.cashCustomerPhone ?? null, sampleTakenBy: body.sampleTakenBy ?? null, sampleGivenTo: body.sampleGivenTo ?? null, samplePurpose: body.samplePurpose ?? null, destinationStoreName: body.destinationStoreName ?? null, contactPerson: body.contactPerson ?? null, phone: body.phone ?? null, transferReference: body.transferReference ?? null, date: body.date ? new Date(body.date) : new Date(), note: body.note ?? null, recordedById, items: { create: items } } });
+      const record = await tx.stockOut.create({ data: { referenceNumber: await generateModuleReference("stockOut", tx), type, salesId, invoiceNumber: salesId ? invoiceNumber.parse(body.invoiceNumber) : null, customerId: body.customerId ?? null, cashCustomerName: body.cashCustomerName ?? null, cashCustomerPhone: body.cashCustomerPhone ?? null, sampleTakenBy: body.sampleTakenBy ?? null, sampleGivenTo: body.sampleGivenTo ?? null, samplePurpose: body.samplePurpose ?? null, destinationStoreName: body.destinationStoreName ?? null, contactPerson: body.contactPerson ?? null, phone: body.phone ?? null, transferReference: body.transferReference ?? null, date: body.date ? new Date(body.date) : new Date(), note: body.note ?? null, recordedById, items: { create: items } } });
       for (const item of items) {
         await assertAvailableStock(item.productId, item.quantity, tx);
         const changed = await tx.inventory.updateMany({ where: { warehouseId: "default-warehouse", productId: item.productId, currentQuantity: { gte: item.quantity } }, data: { currentQuantity: { decrement: item.quantity } } });
