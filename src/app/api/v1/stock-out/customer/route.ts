@@ -1,6 +1,7 @@
 import { invoiceNumber } from "@/services/invoice-number";
 import { InvalidSales, requireActiveSales } from "@/services/sales";
-import { issueAvailableStock, InsufficientStock } from "@/services/stock-calculation.service";
+import { customerStockItems, issueCustomerItems } from "@/services/customer-stock-items";
+import { InsufficientStock } from "@/services/stock-calculation.service";
 import { notifyStockOut } from "@/services/notification.service";
 import { stockRequest, stockConflict } from "@/services/stock-request";
 ﻿
@@ -38,38 +39,21 @@ export async function POST(request: NextRequest) {
 
     const {
       customerId,
-      productId,
-      quantity,
       date,
       note,
       deliveryStaffId,
     } = body;
 
-    if (!customerId || !productId || quantity === undefined) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Customer, product and quantity are required.",
-        },
-        { status: 400 }
-      );
+    if (typeof customerId !== "string" || !customerId) {
+      return NextResponse.json({ success: false, message: "Customer is required." }, { status: 400 });
     }
-
-    if (
-      typeof quantity !== "number" ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Quantity must be a positive whole number.",
-        },
-        { status: 400 }
-      );
+    const parsed = customerStockItems.safeParse(body.items === undefined ? [body] : body.items);
+    if (!parsed.success) {
+      return NextResponse.json({
+        success: false, message: "Select distinct products with positive whole quantities.",
+      }, { status: 400 });
     }
-
-
+    const items = parsed.data;
 
     if (note !== undefined && note !== null && typeof note !== "string") {
       return NextResponse.json(
@@ -107,25 +91,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Validate product without loading inventory.
-    const product = await prisma.product.findUnique({
-      where: { id: productId },
-      select: {
-        id: true,
-        name: true,
-        unit: true,
-        status: true,
-      },
+    const products = await prisma.product.findMany({
+      where: { id: { in: items.map(i => i.productId) }, status: "ACTIVE" },
+      select: { id: true, name: true, unit: true, inventory: { select: { productId: true } } },
     });
-
-    if (!product || product.status !== "ACTIVE") {
+    if (products.length !== items.length || products.some(p => !p.inventory)) {
       return NextResponse.json(
-        { success: false, message: "Active product not found." },
+        { success: false, message: "Active product or inventory not found." },
         { status: 404 }
       );
     }
+    const quantities = new Map(items.map(i => [i.productId, i.quantity]));
+    const summary = products.map(p => quantities.get(p.id) + " " + p.unit + " of " + p.name).join(", ");
 
-    // Validate delivery staff when supplied.
     if (deliveryStaffId) {
       const staff = await prisma.deliveryStaff.findUnique({
         where: { id: deliveryStaffId },
@@ -150,7 +128,7 @@ export async function POST(request: NextRequest) {
     const result = await prisma.$transaction(
       async (tx) => {
         const salesId = await requireActiveSales(tx, body.salesId);
-        const { stockAfter, stockBefore } = await issueAvailableStock(tx, productId, quantity);
+        const movements = await issueCustomerItems(tx, items);
         const referenceNumber = await generateReferenceNumber("STOCK_OUT", tx);
         const deliveryReferenceNumber = deliveryStaffId
           ? await generateReferenceNumber("DELIVERY", tx)
@@ -167,12 +145,7 @@ export async function POST(request: NextRequest) {
             date: stockOutDate,
             note: note?.trim() || null,
             recordedById: auth.user.id,
-            items: {
-              create: {
-                productId,
-                quantity,
-              },
-            },
+            items: { create: items },
             ...(deliveryStaffId
               ? {
                   delivery: {
@@ -206,21 +179,18 @@ export async function POST(request: NextRequest) {
         });
 
         // Create stock movement.
-        await tx.stockMovement.create({
-          data: {
-            productId,
+        await tx.stockMovement.createMany({
+          data: movements.map(movement => ({
+            ...movement,
             movementType: "STOCK_OUT",
             direction: "OUT",
-            quantity,
-            stockBefore,
-            stockAfter,
             referenceType: "STOCK_OUT",
             referenceId: stockOut.id,
             performedById: auth.user.id,
             note:
               note?.trim() ||
               `Stock issued to ${customer.fullName}`,
-          },
+          })),
         });
 
         // Create activity log.
@@ -229,7 +199,7 @@ export async function POST(request: NextRequest) {
             userId: auth.user.id,
             action: "STOCK_OUT",
             module: "STOCK_OUT",
-            description: `Stock issued to customer ${customer.fullName}: ${product.name}, quantity ${quantity}.`,
+            description: `Stock issued to customer ${customer.fullName}: ${summary}.`,
             referenceType: "STOCK_OUT",
             referenceId: stockOut.id,
           },
@@ -240,7 +210,7 @@ export async function POST(request: NextRequest) {
       { isolationLevel: "Serializable", maxWait: 10000, timeout: 15000 }
     );
 
-    await notifyStockOut(result.id, "Customer Stock Out", `${quantity} ${product.unit} of ${product.name} issued to ${customer.fullName}.`);
+    await notifyStockOut(result.id, "Customer Stock Out", `${summary} issued to ${customer.fullName}.`);
 
     return NextResponse.json(
       {

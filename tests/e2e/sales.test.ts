@@ -46,11 +46,20 @@ test("Sales registration, stock issue, Nairobi report and inactive history", { s
   assert.equal(invalid?.status, 400);
   const issue = () => cash.POST(request("stock-out/cash-customer", { ...body, salesId: id, invoiceNumber: " " + invoiceNumber + " " }));
   assert.equal((await issue())?.status, 201);
-  const sale = await credit.POST(request("stock-out/customer", { ...body, date: "2026-12-26T20:59:59Z", salesId: id, invoiceNumber, customerId: customer.id }));
+  const second = await prisma.product.create({ data: { name: randomUUID() } });
+  const other = await prisma.inventory.create({ data: { productId: second.id, defaultProductId: second.id, currentQuantity: 5 } });
+  const firstLine = { productId: product.id, quantity: 3 };
+  const order = { date: "2026-12-26T20:59:59Z", salesId: id, invoiceNumber, customerId: customer.id };
+  const submit = (items: typeof firstLine[]) => credit.POST(request("stock-out/customer", { ...order, items }));
+  assert.equal((await submit([]))?.status, 400);
+  assert.equal((await submit([firstLine, firstLine]))?.status, 400);
+  assert.equal((await submit([firstLine, { productId: second.id, quantity: 6 }]))?.status, 400);
+  assert.equal((await prisma.inventory.findUniqueOrThrow({ where: { id: inventory.id } })).currentQuantity, 17);
+  const sale = await submit([firstLine, { productId: second.id, quantity: 5 }]);
   assert.equal(sale?.status, 201);
   const orderId = (await sale!.json()).data.id;
-  const second = await prisma.product.create({ data: { name: randomUUID() } });
-  await prisma.stockOutItem.create({ data: { stockOutId: orderId, productId: second.id, quantity: 5 } });
+  assert.equal(await prisma.stockMovement.count({ where: { referenceId: orderId } }), 2);
+  assert.equal((await prisma.inventory.findUniqueOrThrow({ where: { id: other.id } })).currentQuantity, 0);
   const changed = await sales.PATCH(request("sales", { ...member, id, isActive: false }, "PATCH"));
   assert.equal(changed?.status, 200);
   assert.ok(!(await options()).some(m => m.id === id));
@@ -112,5 +121,12 @@ test("Sales registration, stock issue, Nairobi report and inactive history", { s
   const noInvoice = await cash.POST(request("stock-out/cash-customer", { ...body, salesId: id }));
   assert.equal(noInvoice?.status, 201);
   assert.equal((await noInvoice!.json()).data.invoiceNumber, null);
+  const third = await prisma.product.create({ data: { name: randomUUID() } });
+  await prisma.inventory.create({ data: { productId: third.id, defaultProductId: third.id, currentQuantity: 4 } });
+  const multiCash = await cash.POST(request("stock-out/cash-customer", {
+    salesId: id, items: [firstLine, { productId: third.id, quantity: 2 }],
+  }));
+  assert.equal(multiCash?.status, 201);
+  assert.equal((await multiCash!.json()).data.items.length, 2);
   await prisma.$disconnect();
 });

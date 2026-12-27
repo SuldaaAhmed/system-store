@@ -1,6 +1,7 @@
 import { invoiceNumber } from "@/services/invoice-number";
 import { InvalidSales, requireActiveSales } from "@/services/sales";
-import { issueAvailableStock, InsufficientStock } from "@/services/stock-calculation.service";
+import { customerStockItems, issueCustomerItems } from "@/services/customer-stock-items";
+import { InsufficientStock } from "@/services/stock-calculation.service";
 import { notifyStockOut } from "@/services/notification.service";
 import { stockRequest, stockConflict } from "@/services/stock-request";
 
@@ -28,36 +29,18 @@ export async function POST(request: NextRequest) {
     const {
       cashCustomerName,
       cashCustomerPhone,
-      productId,
-      quantity,
       date,
       note,
       deliveryStaffId,
     } = body;
 
-    if (!productId || !quantity) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Product and quantity are required.",
-        },
-        { status: 400 }
-      );
+    const parsed = customerStockItems.safeParse(body.items === undefined ? [body] : body.items);
+    if (!parsed.success) {
+      return NextResponse.json({
+        success: false, message: "Select distinct products with positive whole quantities.",
+      }, { status: 400 });
     }
-
-    if (
-      typeof quantity !== "number" ||
-      !Number.isInteger(quantity) ||
-      quantity <= 0
-    ) {
-      return NextResponse.json(
-        {
-          success: false,
-          message: "Quantity must be a positive whole number.",
-        },
-        { status: 400 }
-      );
-    }
+    const items = parsed.data;
 
     if (
       cashCustomerName !== undefined &&
@@ -97,27 +80,18 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const product = await prisma.product.findUnique({
-      where: { id: productId },
-      include: {
-        inventory: true,
-      },
+    const products = await prisma.product.findMany({
+      where: { id: { in: items.map(i => i.productId) }, status: "ACTIVE" },
+      select: { id: true, name: true, unit: true, inventory: { select: { productId: true } } },
     });
-
-    if (!product || product.status !== "ACTIVE") {
+    if (products.length !== items.length || products.some(p => !p.inventory)) {
       return NextResponse.json(
-        { success: false, message: "Active product not found." },
+        { success: false, message: "Active product or inventory not found." },
         { status: 404 }
       );
     }
-
-    if (!product.inventory) {
-      return NextResponse.json(
-        { success: false, message: "Product inventory not found." },
-        { status: 404 }
-      );
-    }
-
+    const quantities = new Map(items.map(i => [i.productId, i.quantity]));
+    const summary = products.map(p => quantities.get(p.id) + " " + p.unit + " of " + p.name).join(", ");
 
     if (deliveryStaffId) {
       const staff = await prisma.deliveryStaff.findUnique({
@@ -137,7 +111,7 @@ export async function POST(request: NextRequest) {
 
     const result = await prisma.$transaction(async (tx) => {
       const salesId = await requireActiveSales(tx, body.salesId);
-      const { stockAfter, stockBefore } = await issueAvailableStock(tx, productId, quantity);
+      const movements = await issueCustomerItems(tx, items);
       const referenceNumber = await generateReferenceNumber("STOCK_OUT", tx);
       const deliveryReferenceNumber = deliveryStaffId
         ? await generateReferenceNumber("DELIVERY", tx)
@@ -155,12 +129,7 @@ export async function POST(request: NextRequest) {
           date: stockOutDate,
           note: note?.trim() || null,
           recordedById: auth.user!.id,
-          items: {
-            create: {
-              productId,
-              quantity,
-            },
-          },
+          items: { create: items },
           ...(deliveryStaffId
             ? {
               delivery: {
@@ -192,19 +161,16 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      await tx.stockMovement.create({
-        data: {
-          productId,
+      await tx.stockMovement.createMany({
+        data: movements.map(movement => ({
+          ...movement,
           movementType: "STOCK_OUT",
           direction: "OUT",
-          quantity,
-          stockBefore,
-          stockAfter,
           referenceType: "STOCK_OUT",
           referenceId: stockOut.id,
           performedById: auth.user!.id,
           note: note?.trim() || "Cash customer stock out",
-        },
+        })),
       });
 
       await tx.activityLog.create({
@@ -212,7 +178,7 @@ export async function POST(request: NextRequest) {
           userId: auth.user!.id,
           action: "STOCK_OUT",
           module: "STOCK_OUT",
-          description: `Cash customer stock out: ${product.name}, quantity ${quantity}.`,
+          description: `Cash customer stock out: ${summary}.`,
           referenceType: "STOCK_OUT",
           referenceId: stockOut.id,
         },
@@ -221,7 +187,7 @@ export async function POST(request: NextRequest) {
       return stockOut;
     }, { isolationLevel: "Serializable" });
 
-    await notifyStockOut(result.id, "Cash Customer Stock Out", `${quantity} ${product.unit} of ${product.name} has been issued.`);
+    await notifyStockOut(result.id, "Cash Customer Stock Out", `${summary} issued.`);
 
     return NextResponse.json(
       {
