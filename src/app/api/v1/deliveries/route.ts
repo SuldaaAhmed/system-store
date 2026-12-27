@@ -89,7 +89,7 @@ export async function GET(request: NextRequest) {
           );
         }
 
-        end.setHours(23, 59, 59, 999);
+        if (!endDate.includes("T")) end.setHours(23, 59, 59, 999);
         where.pickedUpAt.lte = end;
       }
     }
