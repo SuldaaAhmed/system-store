@@ -124,9 +124,35 @@ test("Sales registration, stock issue, Nairobi report and inactive history", { s
   const third = await prisma.product.create({ data: { name: randomUUID() } });
   await prisma.inventory.create({ data: { productId: third.id, defaultProductId: third.id, currentQuantity: 4 } });
   const multiCash = await cash.POST(request("stock-out/cash-customer", {
-    salesId: id, items: [firstLine, { productId: third.id, quantity: 2 }],
+    salesId: id, date: body.date, items: [firstLine, { productId: third.id, quantity: 2 }],
   }));
   assert.equal(multiCash?.status, 201);
   assert.equal((await multiCash!.json()).data.items.length, 2);
+  const correction = await import("@/app/api/v1/stock-out/[id]/sales-details/route");
+  const correctedId = (await prisma.stockOut.findFirstOrThrow({
+    where: { salesId: id, invoiceNumber: null, items: { some: { productId: third.id } } },
+  })).id;
+  const before = await prisma.stockOut.findUniqueOrThrow({ where: { id: correctedId } });
+  const replacement = await prisma.sales.create({ data: { name: "Replacement " + randomUUID(), isActive: true } });
+  const balanceBefore = await prisma.inventory.findUniqueOrThrow({ where: { id: inventory.id } });
+  const payload = { updatedAt: before.updatedAt.toISOString(), salesId: replacement.id, invoiceNumber: "INV-001", reason: "Correct sales and invoice" };
+  const correct = (body: object) => correction.POST(request("stock-out/" + correctedId + "/sales-details", body), {
+    params: Promise.resolve({ id: correctedId }),
+  });
+  assert.equal((await correct({ ...payload, salesId: randomUUID() }))?.status, 400);
+  assert.equal((await correct(payload))?.status, 200);
+  assert.equal((await correct(payload))?.status, 409);
+  const after = await prisma.stockOut.findUniqueOrThrow({ where: { id: correctedId } });
+  assert.equal(after.salesId, replacement.id);
+  assert.equal(after.invoiceNumber, "INV-001");
+  assert.equal(after.referenceNumber, before.referenceNumber);
+  const correctedReport = await report.GET(request("reports/sales?from=2026-12-26&to=2026-12-26"));
+  const correctedOrder = (await correctedReport!.json()).data.orders.find((order: { id: string }) => order.id === correctedId);
+  assert.equal(correctedOrder?.salesId, replacement.id);
+  assert.equal(correctedOrder?.invoiceNumber, "INV-001");
+  assert.equal((await prisma.inventory.findUniqueOrThrow({ where: { id: inventory.id } })).currentQuantity, balanceBefore.currentQuantity);
+  assert.equal(await prisma.activityLog.count({ where: { referenceId: correctedId, action: "UPDATE" } }), 1);
+  assert.equal((await correct({ ...payload, updatedAt: after.updatedAt.toISOString(), invoiceNumber: "" }))?.status, 200);
+  assert.equal((await prisma.stockOut.findUniqueOrThrow({ where: { id: correctedId } })).invoiceNumber, null);
   await prisma.$disconnect();
 });

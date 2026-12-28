@@ -12,7 +12,8 @@ const fields = z.object({
 
 export async function GET(request: NextRequest) {
   const options = request.nextUrl.searchParams.get("options") === "true";
-  const auth = await requirePermission(request, options ? "stock_out.create" : "sales.read");
+  const correction = options && request.nextUrl.searchParams.get("correction") === "true";
+  const auth = await requirePermission(request, correction ? "stock_out.update" : options ? "stock_out.create" : "sales.read");
   if (auth.response) return auth.response;
   const data = await prisma.sales.findMany({
     where: options ? { isActive: true } : {},
