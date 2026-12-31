@@ -1,4 +1,5 @@
 import { transferScope } from "@/modules/stock-out/transfer.service";
+import { requireDraftInvoice, joinInvoice } from "@/services/invoice-group";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permission-guard";
@@ -79,6 +80,7 @@ export async function GET(
       data: stockOut,
     });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("INVOICE_GROUP:")) return NextResponse.json({ success: false, message: error.message.slice(15) }, { status: 409 });
     console.error("GET STOCK OUT BY ID ERROR:", error);
 
     return NextResponse.json(
@@ -222,6 +224,14 @@ export async function PATCH(
     }
 
     const updated = await prisma.$transaction(async (tx) => {
+      if (data.cashCustomerName !== undefined || data.date !== undefined) {
+        const linked = await tx.delivery.findUnique({ where: { stockOutId: id } });
+        if (linked?.invoiceGroupId) {
+          await requireDraftInvoice(tx, linked.id);
+          const groupId = await joinInvoice(tx, linked.invoiceOfficerId ?? undefined, existing.invoiceNumber, existing.customerId, data.cashCustomerName ?? existing.cashCustomerName);
+          await tx.delivery.update({ where: { id: linked.id }, data: { invoiceGroupId: groupId ?? null } });
+        }
+      }
       const result = await tx.stockOut.update({
         where: { id },
         data,

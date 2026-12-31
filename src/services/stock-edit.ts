@@ -1,3 +1,4 @@
+import { requireDraftInvoice, joinInvoice } from "./invoice-group";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -7,11 +8,14 @@ import { incidentId } from "@/app/api/v1/stock-out/[id]/corrections/incident";
 
 const schema = z.object({
   updatedAt: z.iso.datetime(),
+  stockReturnConfirmed: z.boolean().optional(),
   reason: z.string().trim().min(3).max(500),
   customerId: z.string().min(1).nullable(),
   items: z.array(z.object({
     id: z.string().min(1), productId: z.string().min(1),
-    quantity: z.number().int().positive().max(2147483647)
+    quantity: z.number().int().positive().max(2147483647),
+    bonusQuantity: z.number().int().nonnegative().max(2147483647).optional(),
+    bonusReason: z.string().trim().max(500).nullable().optional()
   }).strict()).min(1).max(100)
 }).strict();
 class Conflict extends Error {}
@@ -35,6 +39,13 @@ export function stockEdit(kind: "STOCK_IN" | "STOCK_OUT") {
         const issue = incoming ? null : await tx.stockOut.findUnique({ where: { id }, include: {
           items: { include: { itemCorrection: true } }, delivery: true, receipts:{select:{id:true}}
         } });
+        if (issue?.delivery) {
+          await requireDraftInvoice(tx, issue.delivery.id);
+          if (customerId !== issue.customerId && issue.delivery.invoiceGroupId) {
+            const groupId = await joinInvoice(tx, issue.delivery.invoiceOfficerId ?? undefined, issue.invoiceNumber, customerId, issue.cashCustomerName);
+            await tx.delivery.update({ where: { id: issue.delivery.id }, data: { invoiceGroupId: groupId ?? null } });
+          }
+        }
         const doc = receipt ?? issue;
         if (!doc || doc.updatedAt.toISOString() !== updatedAt) throw new Conflict(stale);
         if (receipt?.dispatchedTransferId || (receipt?.type === "TRANSFER_IN" && !receipt.receiptRequestId))
@@ -60,13 +71,24 @@ export function stockEdit(kind: "STOCK_IN" | "STOCK_OUT") {
           issue.delivery && issue.delivery.status !== "ON_DELIVERY" && !(auth.user.role?.isSystem && auth.user.role.name === "Super Admin")))
           throw new Conflict("Linked, delivered or protected issues require a separate review.");
         const original = doc.items.map(i => ({ id: i.id, productId: i.productId,
-          quantity: "quantity" in i ? i.quantity : i.receivedQuantity }));
+          quantity: "quantity" in i ? i.quantity : i.receivedQuantity, ...("bonusQuantity" in i ? { bonusQuantity: i.bonusQuantity, bonusReason: i.bonusReason } : {}) }));
         if (items.length !== original.length || new Set(items.map(i => i.id)).size !== items.length ||
           new Set(items.map(i => i.productId)).size !== items.length ||
           original.some(i => !items.some(j => j.id === i.id))) throw new Conflict("Keep each line once and use distinct products.");
         if (customerId !== doc.customerId && (!customerId || !["CUSTOMER","CUSTOMER_RETURN"].includes(doc.type) ||
           !await tx.customer.findFirst({ where: { id: customerId, status: "ACTIVE" } })))
           throw new Conflict("Select an active registered customer for a customer transaction.");
+        const bonusChanges = new Map<string, { bonusQuantity: number; bonusReason: string | null }>();
+        let bonusChanged = false;
+        for (const line of items) {
+          const old = issue?.items.find(i => i.id === line.id);
+          const bonusQuantity = line.bonusQuantity ?? old?.bonusQuantity ?? 0;
+          const bonusReason = bonusQuantity ? (line.bonusReason ?? old?.bonusReason ?? null) : null;
+          if (bonusQuantity && (!issue || !["CUSTOMER", "CASH_CUSTOMER"].includes(issue.type) || linked || bonusQuantity >= line.quantity || !bonusReason))
+            throw new Conflict("Bonus requires a customer sale, a positive sale quantity and a reason.");
+          if (old && (bonusQuantity !== old.bonusQuantity || bonusReason !== old.bonusReason)) bonusChanged = true;
+          bonusChanges.set(line.id, { bonusQuantity, bonusReason });
+        }
         const deltas = new Map<string, number>();
         const sign = incoming ? 1 : -1;
         for (const old of original) {
@@ -80,7 +102,9 @@ export function stockEdit(kind: "STOCK_IN" | "STOCK_OUT") {
           deltas.set(line.productId, (deltas.get(line.productId) ?? 0) + sign * line.quantity);
         }
         const changes = [...deltas].filter(([,delta]) => delta !== 0).sort();
-        if (!changes.length && customerId === doc.customerId) throw new Conflict("No changes to save.");
+        if (issue && changes.some(([, delta]) => delta > 0) && (bonusChanged || issue.items.some(i => i.bonusQuantity)) && !input.data.stockReturnConfirmed)
+          throw new Conflict("Confirm that the units being restored are physically in the warehouse.");
+        if (!changes.length && !bonusChanged && customerId === doc.customerId) throw new Conflict("No changes to save.");
         const history = await tx.stockMovement.findMany({ where: { referenceId: id, referenceType: kind } });
         if (!history.some(m=>m.revision===0) || history.some(m => m.warehouseId !== warehouseId || (!linked && m.note?.startsWith("Completed reservation "))) ||
           original.some(i => history.filter(m => m.productId === i.productId)
@@ -121,7 +145,7 @@ export function stockEdit(kind: "STOCK_IN" | "STOCK_OUT") {
             await tx.stockInItem.update({ where:{id:lineId},data:{productId,receivedQuantity:quantity,
               ...(old.expectedQuantity!==null ? {expectedQuantity:quantity} : {})} });
           }
-          else await tx.stockOutItem.update({ where: { id: lineId }, data: { productId, quantity } });
+          else await tx.stockOutItem.update({ where: { id: lineId }, data: { productId, quantity, ...bonusChanges.get(lineId)! } });
         }
         if (linked) {
           const updated = await tx.reservation.update({where:{id:linked.id,updatedAt:linked.updatedAt},
@@ -138,11 +162,12 @@ export function stockEdit(kind: "STOCK_IN" | "STOCK_OUT") {
           userId, module: kind, action: "UPDATE", referenceType: kind, referenceId: id,
           description: "Corrected " + doc.referenceNumber + ": " + reason,
           oldData: { customerId: doc.customerId, items: original, updatedAt },
-          newData: { customerId, items, reason, stockChanges: Object.fromEntries(changes), updatedAt: data.updatedAt.toISOString() }
+          newData: { customerId, items: issue ? items.map(line => ({ ...line, ...bonusChanges.get(line.id) })) : items, reason, stockChanges: Object.fromEntries(changes), updatedAt: data.updatedAt.toISOString() }
         } });
       }, { isolationLevel: "Serializable" });
       return NextResponse.json({ success: true, data: { id } });
     } catch (error) {
+      if (error instanceof Error && error.message.startsWith("INVOICE_GROUP:")) return fail(error.message.slice(15));
       if (error instanceof Conflict) return fail(error.message);
       if (["P2034","P2025","P2002"].includes((error as { code?: string }).code ?? "")) return fail(stale);
       console.error("Stock correction failed", error);

@@ -1,3 +1,5 @@
+import { joinInvoice, invoiceKey, lockInvoice } from "@/services/invoice-group";
+import { assignOfficer } from "@/services/pod";
 import { invoiceNumber } from "@/services/invoice-number";
 import { InvalidSales, requireActiveSales } from "@/services/sales";
 import { customerStockItems, issueCustomerItems } from "@/services/customer-stock-items";
@@ -37,7 +39,7 @@ export async function POST(request: NextRequest) {
     const parsed = customerStockItems.safeParse(body.items === undefined ? [body] : body.items);
     if (!parsed.success) {
       return NextResponse.json({
-        success: false, message: "Select distinct products with positive whole quantities.",
+        success: false, message: "Select distinct products with valid quantities and a reason for each bonus.",
       }, { status: 400 });
     }
     const items = parsed.data;
@@ -90,8 +92,8 @@ export async function POST(request: NextRequest) {
         { status: 404 }
       );
     }
-    const quantities = new Map(items.map(i => [i.productId, i.quantity]));
-    const summary = products.map(p => quantities.get(p.id) + " " + p.unit + " of " + p.name).join(", ");
+    const quantities = new Map(items.map(i => [i.productId, i]));
+    const summary = products.map(p => { const line = quantities.get(p.id)!; return `${line.quantity} ${p.unit} of ${p.name}${line.bonusQuantity ? ` (${line.quantity - line.bonusQuantity} sale + ${line.bonusQuantity} bonus: ${line.bonusReason})` : ""}`; }).join(", ");
 
     if (deliveryStaffId) {
       const staff = await prisma.deliveryStaff.findUnique({
@@ -111,6 +113,19 @@ export async function POST(request: NextRequest) {
 
     const result = await prisma.$transaction(async (tx) => {
       const salesId = await requireActiveSales(tx, body.salesId);
+        let invoiceOfficerId = await assignOfficer(tx, body.invoiceOfficerId, deliveryStaffId, invoice.data);
+      const invoiceGroupId = deliveryStaffId ? await joinInvoice(tx, invoiceOfficerId, invoice.data, null, cashCustomerName) : undefined;
+        if (invoiceGroupId && !invoiceOfficerId) {
+          invoiceOfficerId = (await tx.delivery.findFirst({ where: { invoiceGroupId, invoiceOfficerId: { not: null } } }))?.invoiceOfficerId ?? undefined;
+        }
+      if (!deliveryStaffId && invoice.data && cashCustomerName?.trim()) {
+        const key = invoiceKey(invoice.data, null, cashCustomerName);
+        const grouped = await tx.invoiceGroup.findUnique({ where: { key } });
+        if (grouped) {
+          await lockInvoice(tx, grouped.id);
+          throw new Error("INVOICE_GROUP: Choose a driver to add goods to an existing delivery invoice.");
+        }
+      }
       const movements = await issueCustomerItems(tx, items);
       const referenceNumber = await generateReferenceNumber("STOCK_OUT", tx);
       const deliveryReferenceNumber = deliveryStaffId
@@ -135,6 +150,8 @@ export async function POST(request: NextRequest) {
               delivery: {
                 create: {
                   referenceNumber: deliveryReferenceNumber!,
+                      ...(invoiceGroupId ? { invoiceGroup: { connect: { id: invoiceGroupId } } } : {}),
+                      ...(invoiceOfficerId ? { invoiceOfficer: { connect: { id: invoiceOfficerId } } } : {}),
                   deliveryStaff: {
                     connect: {
                       id: deliveryStaffId,
@@ -198,6 +215,8 @@ export async function POST(request: NextRequest) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("INVOICE_GROUP:")) return NextResponse.json({ success: false, message: error.message.slice(15) }, { status: 409 });
+    if (error instanceof Error && error.message === "POD_ASSIGNMENT") return NextResponse.json({ success: false, message: "Select an active Invoice Officer, driver and invoice number." }, { status: 400 });
     if (error instanceof InvalidSales) {
       return NextResponse.json({ success: false, message: error.message }, { status: 400 });
     }

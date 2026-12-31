@@ -26,6 +26,9 @@ export async function GET(
         id,
       },
       include: {
+        invoiceGroup: { select: { readyAt: true, deliveries: { select: { pod: { select: { id: true } } } } } },
+          invoiceOfficer: { select: { fullName: true } },
+        pod: { select: { submittedAt: true } },
         deliveryStaff: {
           select: {
             id: true,

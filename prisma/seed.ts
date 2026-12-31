@@ -22,6 +22,9 @@ type PermissionDefinition = {
 // ==========================================
 
 const permissions: PermissionDefinition[] = [
+ { key: "pod.read", module: "pod", action: "read", description: "View assigned invoices" },
+ { key: "pod.create", module: "pod", action: "create", description: "Submit proof of delivery" },
+ { key: "pod.manage", module: "pod", action: "manage", description: "Manage invoice officers and template" },
     // Dashboard
     {
         key: "dashboard.read",

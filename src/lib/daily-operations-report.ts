@@ -181,7 +181,7 @@ export async function getDailyOperations({
     id: string;
     name: string;
     total: number;
-    products: Map<string, { name: string; quantity: number }>;
+    products: Map<string, { name: string; quantity: number; bonusQuantity: number }>;
     orders: {
       id: string;
       reference: string;
@@ -218,9 +218,11 @@ export async function getDailyOperations({
       const line = customer.products.get(item.productId) ?? {
         name: item.product.name,
         quantity: 0,
+        bonusQuantity: 0,
       };
 
       line.quantity += item.quantity;
+      line.bonusQuantity += item.bonusQuantity;
       customer.total += item.quantity;
 
       customer.products.set(item.productId, line);
@@ -270,6 +272,8 @@ export async function getDailyOperations({
     items: row.items.map((item) => ({
       product: item.product,
       quantity: item.quantity,
+      bonusQuantity: item.bonusQuantity,
+      bonusReason: item.bonusReason,
       note: item.note,
     })),
   }));

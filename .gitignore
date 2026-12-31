@@ -28,3 +28,5 @@ build/
 
 # Visual Studio temporary files
 .vs/
+
+/private/pod/

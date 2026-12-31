@@ -59,7 +59,7 @@ export async function correctIncident(actor: string, id: string, requestKey: str
       }
       const item = issue.items.find(row => row.id === body.itemId);
       const tello = await tx.product.findUnique({ where: { id: body.replacementProductId } });
-      if (!item || item.productId !== body.originalProductId || item.quantity !== body.quantity ||
+      if (!item || item.bonusQuantity || item.productId !== body.originalProductId || item.quantity !== body.quantity ||
           item.product.name !== "Shabeel 25kg" || item.product.unit.trim().toLowerCase() !== "bag" ||
           tello?.name !== "Tello" || tello.status !== "ACTIVE" || tello.unit.trim().toLowerCase() !== "box" ||
           issue.items.some(row => row.productId === tello.id)) {

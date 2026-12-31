@@ -1,3 +1,4 @@
+import { requireDraftInvoice } from "@/services/invoice-group";
 import { NextRequest,NextResponse } from "next/server";
 import { z } from "zod";
 import { requirePermission } from "@/lib/permission-guard";
@@ -15,6 +16,7 @@ export async function POST(request:NextRequest,context:{params:Promise<{id:strin
   try {
     await prisma.$transaction(async tx=>{
       const delivery=await tx.delivery.findUniqueOrThrow({where:{id,updatedAt:new Date(updatedAt)}});
+      await requireDraftInvoice(tx, id);
       if(delivery.deliveryStaffId===deliveryStaffId) throw new Error("Unchanged");
       await tx.deliveryStaff.findUniqueOrThrow({where:{id:deliveryStaffId,status:"ACTIVE"}});
       await tx.delivery.update({where:{id,updatedAt:delivery.updatedAt},data:{deliveryStaffId}});

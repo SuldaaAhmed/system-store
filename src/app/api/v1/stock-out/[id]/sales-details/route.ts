@@ -1,3 +1,4 @@
+import { requireDraftInvoice, joinInvoice } from "@/services/invoice-group";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -38,6 +39,14 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
       if (input.salesId === record.salesId && input.invoiceNumber === record.invoiceNumber) {
         throw new CorrectionConflict("No changes to save.");
       }
+      if (input.invoiceNumber !== record.invoiceNumber) {
+        const linked = await tx.delivery.findUnique({ where: { stockOutId: id }, include: { stockOut: true } });
+        if (linked) {
+          await requireDraftInvoice(tx, linked.id);
+          const groupId = await joinInvoice(tx, linked.invoiceOfficerId ?? undefined, input.invoiceNumber, linked.stockOut.customerId, linked.stockOut.cashCustomerName);
+          await tx.delivery.update({ where: { id: linked.id }, data: { invoiceGroupId: groupId ?? null } });
+        }
+      }
       const updated = await tx.stockOut.updateMany({
         where: { id, updatedAt: record.updatedAt },
         data: { salesId: input.salesId, invoiceNumber: input.invoiceNumber },
@@ -55,6 +64,7 @@ export async function POST(request: NextRequest, context: { params: Promise<{ id
     }, { isolationLevel: "Serializable" });
     return NextResponse.json({ success: true, data: { id } });
   } catch (error) {
+    if (error instanceof Error && error.message.startsWith("INVOICE_GROUP:")) return fail(error.message.slice(15), 409);
     if (error instanceof InvalidSales) return fail(error.message, 400);
     if (error instanceof CorrectionConflict) return fail(error.message, 409);
     const conflict = stockConflict(error);

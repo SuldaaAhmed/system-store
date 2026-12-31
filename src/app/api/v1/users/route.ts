@@ -261,9 +261,9 @@ export async function POST(request: NextRequest) {
     // CHECK DUPLICATES
     // ==========================================
 
-    if (!role.isSystem || !["Admin", "Manager", "Storekeeper"].includes(role.name)) {
+    if (role.name !== "Invoice Officer" && (!role.isSystem || !["Admin", "Manager", "Storekeeper"].includes(role.name))) {
       return NextResponse.json(
-        { success: false, message: "Choose Admin, Manager or Storekeeper." },
+        { success: false, message: "Choose Admin, Manager, Storekeeper or Invoice Officer." },
         { status: 403 }
       );
     }

@@ -7,6 +7,7 @@ datasource db {
 }
 
 model User {
+  invoiceOfficer InvoiceOfficer?
   id                       String                      @id @default(cuid())
   name                     String?
   username                 String?                     @unique
@@ -349,6 +350,8 @@ model StockOutItem {
   stockOutId String
   productId  String
   quantity   Int
+  bonusQuantity Int @default(0)
+  bonusReason String?
   note       String?
   createdAt  DateTime @default(now())
   product    Product  @relation(fields: [productId], references: [id])
@@ -400,6 +403,11 @@ model DeliveryStaff {
 }
 
 model Delivery {
+  invoiceGroupId String?
+  invoiceGroup InvoiceGroup? @relation(fields: [invoiceGroupId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  invoiceOfficerId String?
+  invoiceOfficer InvoiceOfficer? @relation(fields: [invoiceOfficerId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  pod ProofOfDelivery?
   id              String         @id @default(cuid())
   referenceNumber String         @unique
   stockOutId      String         @unique
@@ -416,7 +424,54 @@ model Delivery {
   @@index([deliveryStaffId])
   @@index([status])
   @@index([pickedUpAt])
+  @@index([invoiceGroupId])
+  @@index([invoiceOfficerId], map: "deliveries_invoice_officer_idx")
   @@map("deliveries")
+}
+
+model InvoiceGroup {
+  id String @id @default(cuid())
+  key String @unique
+  readyAt DateTime?
+  updatedAt DateTime @updatedAt
+  deliveries Delivery[]
+  @@map("invoice_groups")
+}
+
+model InvoiceOfficer {
+  id         String     @id @default(cuid())
+  userId     String     @unique
+  user       User       @relation(fields: [userId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  fullName   String
+  phone      String
+  active     Boolean    @default(true)
+  deliveries Delivery[]
+
+  @@map("invoice_officers")
+}
+
+model ProofOfDelivery {
+  id              String   @id @default(cuid())
+  deliveryId      String   @unique
+  delivery        Delivery @relation(fields: [deliveryId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  receivedBy      String
+  submittedById   String
+  submittedAt     DateTime @default(now())
+  storageKey      String   @unique
+  templateVersion DateTime
+
+  @@map("proofs_of_delivery")
+}
+
+model PodTemplate {
+  id        String   @id @default("default")
+  x         Float
+  y         Float
+  width     Float
+  height    Float
+  updatedAt DateTime @updatedAt
+
+  @@map("pod_templates")
 }
 
 model Reservation {

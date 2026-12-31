@@ -3,14 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
+    "dev": "next dev --port 3000",
     "build": "next build",
-    "start": "next start",
+    "start": "next start --port 3000",
     "lint": "tsc --noEmit",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "ts-node prisma/seed.ts",
-    "test": "tsx --test tests/e2e/stock-in.test.ts tests/e2e/stock-out.test.ts tests/e2e/delivery.test.ts tests/e2e/sales.test.ts"
+    "test": "tsx --test --test-concurrency=1 tests/e2e/stock-in.test.ts tests/e2e/stock-out.test.ts tests/e2e/delivery.test.ts tests/e2e/sales.test.ts tests/e2e/pod.test.ts tests/e2e/customer-name-search.test.ts"
   },
   "dependencies": {
     "@prisma/adapter-pg": "^7.10.1",

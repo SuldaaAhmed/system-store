@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requirePermission } from "@/lib/permission-guard";
 import { Prisma } from "@prisma/client";
+import { customerNameScore } from "@/services/customer-name-search";
 
 // ==========================================
 // GET ALL CUSTOMERS
@@ -16,6 +17,7 @@ export async function GET(request: NextRequest) {
     const { searchParams } = new URL(request.url);
 
     const search = searchParams.get("search")?.trim() || "";
+    if (search.length > 160) return NextResponse.json({ success: false, message: "Search must be at most 160 characters." }, { status: 400 });
     const status = searchParams.get("status");
     const customerType = searchParams.get("customerType");
 
@@ -75,10 +77,27 @@ export async function GET(request: NextRequest) {
       where.customerType = customerType;
     }
 
+    let rankedIds: string[] | null = null;
+    if (search) {
+      const { OR, ...filters } = where;
+      const [names, contacts] = await Promise.all([
+        prisma.customer.findMany({ where: filters, select: { id: true, fullName: true } }),
+        prisma.customer.findMany({ where: { ...filters, OR: OR?.slice(1) }, select: { id: true } }),
+      ]);
+      const direct = new Set(contacts.map(customer => customer.id));
+      rankedIds = names.map(customer => ({
+        ...customer,
+        score: Math.max(customerNameScore(search, customer.fullName), direct.has(customer.id) ? 85 : 0),
+      })).filter(customer => customer.score > 0)
+        .sort((a, b) => b.score - a.score || a.fullName.localeCompare(b.fullName) || a.id.localeCompare(b.id))
+        .map(customer => customer.id);
+      delete where.OR;
+      where.id = { in: rankedIds };
+    }
     const [customers, total] = await prisma.$transaction([
       prisma.customer.findMany({
-        where,
-        skip,
+        where: rankedIds ? { ...where, id: { in: rankedIds.slice(skip, skip + limit) } } : where,
+        skip: rankedIds ? undefined : skip,
         take: limit,
         orderBy: {
           registrationDate: "desc",
@@ -123,6 +142,10 @@ export async function GET(request: NextRequest) {
       prisma.customer.count({ where }),
     ]);
 
+    if (rankedIds) {
+      const rank = new Map(rankedIds.map((id, index) => [id, index]));
+      customers.sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+    }
     return NextResponse.json({
       success: true,
       message: "Customers retrieved successfully.",

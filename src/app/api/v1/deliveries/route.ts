@@ -183,6 +183,9 @@ export async function GET(request: NextRequest) {
       prisma.delivery.findMany({
         where,
         include: {
+          invoiceGroup: { select: { readyAt: true, deliveries: { select: { pod: { select: { id: true } } } } } },
+          invoiceOfficer: { select: { fullName: true } },
+          pod: { select: { submittedAt: true } },
           deliveryStaff: {
             select: {
               id: true,
